@@ -2109,6 +2109,300 @@
     await T.billApp.recognizeBills('acceptance');
     eq(T.billApp.state.bills.acceptance.results[0].amount, 1680, '承兑汇票金额按分换算');
   });
+  t('票据: 回头票识别（多文件批量识别背书链）', async () => {
+    const billEl = id => document.getElementById('bill-' + id);
+    const chainText = [
+      '出票人：甲公司',
+      '背书人：乙公司 -> 被背书人：丙公司',
+      '背书人：甲公司',
+      '被背书人：丁公司',
+    ].join('\n');
+    arrEq(T.billParseEndorsementChain(chainText), ['甲公司', '乙公司', '丙公司', '甲公司', '丁公司'], '背书链顺序解析');
+    const result = T.billDetectEndorsementDuplicates(chainText);
+    eq(result.isReturnTicket, true, '重复主体判定为疑似回头票');
+    arrEq(result.duplicates.map(d => d.positions.join(',')), ['1,4'], '重复位置');
+    const ocrData = { BankSlipInfos: [
+      { Name: '背书人', Value: 'A公司' },
+      { Name: '被背书人', Value: 'B公司' },
+      { Name: '背书人', Value: 'A公司' },
+    ] };
+    arrEq(T.billExtractCompaniesFromOcrData(ocrData), ['A公司', 'B公司', 'A公司'], 'OCR 响应抽取背书链');
+    T.billApp.showAcceptanceTab('return');
+    eq(billEl('acceptance-tab-return').getAttribute('aria-selected'), 'true', '回头票页签选中态');
+    const f1 = new File(['x'], '承兑1.pdf', { type: 'application/pdf' });
+    const f2 = new File(['x'], '承兑2.pdf', { type: 'application/pdf' });
+    billEl('return-ocr-json').value = JSON.stringify([
+      { BankSlipInfos: [{ Name: '背书人', Value: '甲公司' }, { Name: '被背书人', Value: '乙公司' }] },
+      { BankSlipInfos: [{ Name: '背书人', Value: '乙公司' }, { Name: '被背书人', Value: '甲公司' }] },
+    ]);
+    T.billApp.setReturnFiles([f1, f2]);
+    await T.billApp.checkReturnTicket();
+    eq(billEl('return-summary-files').textContent, '2 / 2', '票据识别成功数');
+    eq(billEl('return-summary-total').textContent, '4', '汇总流转主体数');
+    eq(billEl('return-summary-duplicates').textContent, '2', '重复公司数');
+    assert(billEl('return-results').textContent.includes('甲公司'), '检测结果渲染');
+    eq(T.billApp.state.returnTicket.results.length, 2, '每个文件一条识别结果');
+    arrEq(T.billApp.state.returnTicket.results.map(r => r.companies.length), [2, 2], '每张票据抽取的主体数');
+    billEl('return-ocr-json').value = '';
+    T.billApp.setReturnFiles([]);
+    T.billApp.setReturnText(chainText);
+    await T.billApp.checkReturnTicket();
+    eq(billEl('return-summary-duplicates').textContent, '1', '手动补充兜底检测');
+    T.billApp.setReturnText('');
+    T.billApp.showAcceptanceTab('info');
+  });
+  t('票据: 本地识别只显示背书列表内容', () => {
+    const localText = [
+      '出票人', '全称', '比亚迪汽车工业有限公司',
+      '收款人', '全称', '广州市领美汽车零部件有限公司',
+      '票据号码', '7368347-7881446', '票面金额', '人民币（大写）', '伍仟圆整',
+      '转让背书',
+      '背书人名称', '广州市领美汽车零部件有限公司',
+      '被背书人名称', '东莞市智扬新能源科技有限公司',
+      '不得转让标记', '可转让', '背书日期', '2026-10-29',
+      '名称:', '承诺: 本汇票已经承兑，到期无条件付款',
+      '背书人名称：', '名称:',
+      '背书人名称', '东莞市智扬新能源科技有限公司',
+      '被背书人名称', '山东德仕社机械科技有限公司',
+      '不得转让标记', '可转让', '背书日期', '2026-10-30',
+    ].join('\n');
+    const chain = T.billParseEndorsementChain(localText, { strict: true });
+    arrEq(chain, [
+      '广州市领美汽车零部件有限公司',
+      '东莞市智扬新能源科技有限公司',
+      '山东德仕社机械科技有限公司',
+    ], '只取背书列表中的背书人/被背书人，并折叠相邻重复');
+    eq(T.billDetectEndorsementDuplicates(chain).isReturnTicket, false, '相邻重复不再误判回头票');
+    const ocrData = { MixedInvoiceItems: [{ SingleInvoiceInfos: { OtherInvoice: { OtherInvoiceListItems: [
+      { Name: '出票人名称', Value: '比亚迪汽车工业有限公司' },
+      { Name: '收款人名称', Value: '广州市领美汽车零部件有限公司' },
+      { Name: '开户银行', Value: '中信银行股份有限公司深圳前海分行' },
+      { Name: '票据号码', Value: '7368347-7881446' },
+      { Name: '票面金额', Value: '5000.00' },
+    ] } } }] };
+    arrEq(T.billExtractCompaniesFromOcrData(ocrData), [], '出票人/收款人字段不属于背书列表');
+    arrEq(T.billParseEndorsementChain('背书人：中国银行股份有限公司 -> 被背书人：甲公司'),
+      ['中国银行股份有限公司', '甲公司'], '手动链仍支持角色标签');
+  });
+  t('票据: TC3 签名 / HMAC 正确性（官方与 RFC 向量）', () => {
+    // RFC 4231 测试用例 2：key="Jefe", data="what do ya want for nothing?"
+    const hmacHex = T.bytesToHex(T.billHmacSha256(T.utf8ToBytes('Jefe'), T.utf8ToBytes('what do ya want for nothing?')));
+    eq(hmacHex, '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843', 'HMAC-SHA256 RFC 向量');
+    // TC3-HMAC-SHA256 对照向量：由 Node 原生 crypto.createHmac 独立计算（OCR RecognizeGeneralInvoice）
+    const secretId = 'AKIDz8krbsJ5yKBZQpn74WFkmLPx3' + 'EXAMPLE';
+    const secretKey = 'Gu5t9xGARNpq86cd98joQYCN3' + 'EXAMPLE';
+    const signed = T.billTc3Sign({
+      action: 'RecognizeGeneralInvoice',
+      payload: '{"ImageBase64":"AQID","EnableMultiplePage":true}',
+      secretId,
+      secretKey,
+      timestamp: 1551113065,
+    });
+    assert(signed.authorization.includes('Credential=' + secretId + '/2019-02-25/ocr/tc3_request'), '凭证范围日期');
+    assert(signed.authorization.includes('Signature=c25121a1ad3345e1bc4887510ce6b2eed83f6c9a9261bb0e3042a9ce77c36c8b'), 'TC3 签名与独立实现一致');
+  });
+  t('票据: 云端 OCR 请求封装 / 限频重试 / 错误归一', async () => {
+    eq(T.billCloudError({ Error: { Code: 'AuthFailure.SecretIdNotFound', Message: '密钥不存在' } }),
+      'AuthFailure.SecretIdNotFound：密钥不存在', '云端错误归一');
+    eq(T.billCloudError({ BankSlipInfos: [] }), '', '正常响应无错误');
+    assert((await T.billCloudRequest('BankSlipOCR', {}, null)).Error, '未配置密钥应报错');
+    assert((await T.billCloudRequest('BankSlipOCR', {}, { secret_id: '', secret_key: '' })).Error, '空密钥应报错');
+    const realFetch = window.fetch;
+    const calls = [];
+    try {
+      // 第一次限频、第二次成功：验证指数退避重试后返回正常 Response
+      window.fetch = async (url, init) => {
+        const request = JSON.parse(init.body);
+        calls.push({
+          url, action: request.action, body: JSON.parse(request.payload), authorization: request.authorization,
+        });
+        const payload = calls.length === 1
+          ? { Response: { Error: { Code: 'RequestLimitExceeded', Message: '限频' } } }
+          : { Response: { BankSlipInfos: [{ Name: '金额', Value: '88.00' }], RequestId: 'req-1' } };
+        return { ok: true, json: async () => payload };
+      };
+      const cfg = { secret_id: 'AKIDtest', secret_key: 'testkey' };
+      const resp = await T.billCloudRequest('BankSlipOCR', { ImageBase64: 'eA==' }, cfg);
+      eq(calls.length, 2, '限频后应重试一次');
+      eq(calls[0].url, new URL('/api/cloud/ocr', location.href).toString(), '走同源云端代理');
+      eq(calls[0].action, 'BankSlipOCR', '代理请求携带 Action');
+      assert(calls[0].authorization.startsWith('TC3-HMAC-SHA256 '), '代理请求携带 TC3 签名');
+      eq(resp.BankSlipInfos[0].Value, '88.00', '重试后取到结果');
+      const parsed = T.billParseBillResult(resp, false);
+      eq(parsed.amount, 88, '云端回单金额解析');
+      // 文件封装：PDF 开启 IsPdf，图片不开；承兑走 RecognizeGeneralInvoice
+      calls.length = 0;
+      window.fetch = async (url, init) => {
+        calls.push(JSON.parse(JSON.parse(init.body).payload));
+        return { ok: true, json: async () => ({ Response: { MixedInvoiceItems: [] } }) };
+      };
+      const pdf = new File([new Uint8Array([1, 2, 3])], 'a.pdf');
+      await T.billCloudOcrFile(pdf, 'bank_slip', cfg);
+      eq(calls[0].IsPdf, true, 'PDF 回单开启 IsPdf');
+      eq(calls[0].ImageBase64, 'AQID', '文件 Base64 编码');
+      await T.billCloudOcrFile(new File([new Uint8Array([1])], 'b.png'), 'acceptance', cfg);
+      eq(calls[1].EnableMultiplePage, true, '承兑多页识别');
+      assert(!('EnableOther' in calls[1]), '承兑不开启 EnableOther');
+      const ofd = await T.billCloudOcrFile(new File([new Uint8Array([1])], 'c.ofd'), 'invoice', cfg);
+      assert(T.billCloudError(ofd).includes('OFD'), 'OFD 云端识别提示');
+      window.fetch = async () => { throw new TypeError('Failed to fetch'); };
+      const netErr = await T.billCloudRequest('BankSlipOCR', {}, cfg);
+      assert(netErr.Error.includes('云端代理连接失败'), '跨域失败给出代理排查提示');
+    } finally { window.fetch = realFetch; }
+  });
+  t('票据: 离线版云端代理地址持久化并生效', async () => {
+    const billEl = id => document.getElementById('bill-' + id);
+    const realFetch = window.fetch;
+    T.billApp.open('settings');
+    await new Promise(r => setTimeout(r, 0));
+    const savedConfigText = localStorage.getItem('officetoolbox.billConfig');
+    const savedProxy = localStorage.getItem('officetoolbox.billCloudProxy');
+    const savedState = { ...T.billApp.state.config };
+    const savedInputs = {
+      id: billEl('secret-id').value, key: billEl('secret-key').value, proxy: billEl('cloud-proxy').value,
+    };
+    try {
+      billEl('secret-id').value = 'AKIDproxy';
+      billEl('secret-key').value = 'proxykey';
+      billEl('cloud-proxy').value = 'http://example.test:8080/cloud/path/';
+      document.getElementById('bill-save-config').click();
+      eq(billEl('cloud-proxy').value, 'http://example.test:8080', '代理地址归一为服务根地址');
+
+      const urls = [];
+      window.fetch = async (url, init) => {
+        urls.push(String(url));
+        return { ok: true, json: async () => ({ Response: { BankSlipInfos: [] } }) };
+      };
+      await T.billCloudRequest('BankSlipOCR', {}, T.billApp.state.config);
+      eq(urls[0], 'http://example.test:8080/api/cloud/ocr', '离线代理地址生效');
+
+      billEl('cloud-proxy').value = 'ftp://example.test';
+      document.getElementById('bill-save-config').click();
+      eq(localStorage.getItem('officetoolbox.billCloudProxy'), 'http://example.test:8080', '非法代理地址被拒绝');
+    } finally {
+      window.fetch = realFetch;
+      T.billApp.state.config = savedState;
+      billEl('secret-id').value = savedInputs.id;
+      billEl('secret-key').value = savedInputs.key;
+      billEl('cloud-proxy').value = savedInputs.proxy;
+      if (savedConfigText === null) localStorage.removeItem('officetoolbox.billConfig');
+      else localStorage.setItem('officetoolbox.billConfig', savedConfigText);
+      if (savedProxy === null) localStorage.removeItem('officetoolbox.billCloudProxy');
+      else localStorage.setItem('officetoolbox.billCloudProxy', savedProxy);
+    }
+  });
+  t('票据工作台: 云端密钥驱动的识别链路（mock 云端响应）', async () => {
+    const billEl = id => document.getElementById('bill-' + id);
+    const realFetch = window.fetch;
+    const savedConfig = { ...T.billApp.state.config };
+    try {
+      // 先打开工作台让 open() 的 billLoadConfig 执行完，避免异步加载覆盖测试密钥
+      T.billApp.open('bank');
+      await new Promise(r => setTimeout(r, 0));
+      window.fetch = async (url, init) => {
+        const action = JSON.parse(init.body).action;
+        const payload = action === 'BankSlipOCR'
+          ? { Response: { BankSlipInfos: [{ Name: '付款人', Value: '云端甲公司' }, { Name: '金额', Value: '2,500.00' }] } }
+          : { Response: { MixedInvoiceItems: [{ TypeDescription: '电子发票（普通发票）', Page: 1, SingleInvoiceInfos: { VatElectronicInvoiceFull: { Number: INV_N1, Total: '1680.00', Date: '2026年10月15日', Buyer: '甲公司', Seller: '乙公司' } } }], TotalPDFCount: 1 } };
+        return { ok: true, json: async () => payload };
+      };
+      T.billApp.state.config = { configured: true, secret_id: 'AKIDtest', secret_key: 'testkey' };
+      T.billApp.showPage('bank');
+      billEl('ocr-json').value = '';
+      billEl('bank-ocr-json').value = '';
+      const f = await invPdf(INV_N1, '2026-10-15', 1680);
+      T.billApp.setBillFiles('bank_slip', [f]);
+      await T.billApp.recognizeBills('bank_slip');
+      const bucket = T.billApp.state.bills.bank_slip;
+      eq(bucket.results[0].amount, 2500, '云端回单金额');
+      assert(bucket.results[0].items.some(([k, v]) => k === '付款人' && v === '云端甲公司'), '云端字段落表');
+      billEl('ocr-json').value = '';
+      billEl('bank-ocr-json').value = '';
+      T.billApp.showPage('bank');
+      eq(billEl('bank-ocr-source').textContent, '云端识别', '来源提示为云端识别');
+      // 发票页：云端按钮可见，走 RecognizeGeneralInvoice 并标记识别成功
+      T.billApp.showPage('invoice');
+      T.billCacheClear();
+      T.billApp.scanFiles([f], '测试目录');
+      eq(billEl('invoice-recognize').hidden, false, '配置密钥后云端按钮可见');
+      eq(billEl('invoice-recognize').textContent, '云端识别', '云端按钮文案');
+      await T.billApp.parseCloud();
+      const rec = T.billApp.state.invoice.records[0];
+      eq(rec.status, '识别成功', '云端发票识别状态');
+      eq(rec.invoice_number, INV_N1, '云端发票号码');
+      eq(rec.amount, 1680, '云端发票金额');
+      eq(rec.from_ocr, true, '云端来源标记');
+      // 清除密钥后回到本机识别
+      T.billApp.state.config = { configured: false, secret_id: '', secret_key: '' };
+      T.billApp.showPage('bank');
+      eq(billEl('bank-ocr-source').textContent, '本机识别', '清除密钥后来源提示回退');
+    } finally {
+      window.fetch = realFetch;
+      T.billApp.state.config = savedConfig;
+      T.billApp.state.bills.bank_slip.files = [];
+      T.billApp.state.bills.bank_slip.results = [];
+      T.billCacheClear();
+    }
+  });
+  t('票据工作台: 显式识别模式下拉（仅本地 / 优先云端 / 自动）', async () => {
+    const billEl = id => document.getElementById('bill-' + id);
+    const realFetch = window.fetch;
+    const savedConfig = { ...T.billApp.state.config };
+    const savedMode = T.billApp.state.recognizeMode;
+    try {
+      T.billApp.open('bank');
+      await new Promise(r => setTimeout(r, 0));
+      const cloudCalls = [];
+      window.fetch = async (url, init) => {
+        if (!String(url).includes('/api/cloud/ocr')) return realFetch(url, init);
+        cloudCalls.push(String(url));
+        return { ok: true, json: async () => ({ Response: { BankSlipInfos: [{ Name: '金额', Value: '999.00' }] } }) };
+      };
+      T.billApp.state.config = { configured: true, secret_id: 'AKIDtest', secret_key: 'testkey' };
+      billEl('ocr-json').value = '';
+      billEl('bank-ocr-json').value = '';
+      // 仅本地：即使已配置密钥也不上传，来源提示与按钮同步
+      T.billApp.setRecognizeMode('local');
+      T.billApp.showPage('bank');
+      eq(billEl('recognize-mode').value, 'local', '下拉值同步');
+      eq(billEl('bank-ocr-source').textContent, '本机识别', '仅本地模式提示');
+      T.billApp.showPage('invoice');
+      eq(billEl('invoice-recognize').hidden, true, '仅本地模式隐藏云端按钮');
+      T.billApp.showPage('bank');
+      const f = await invPdf(INV_N1, '2026-10-15', 1680);
+      T.billApp.setBillFiles('bank_slip', [f]);
+      await T.billApp.recognizeBills('bank_slip');
+      eq(cloudCalls.length, 0, '仅本地模式未发起云端请求');
+      assert(T.billApp.state.bills.bank_slip.results[0].file_name === f.name, '仅本地模式仍有识别结果');
+      // 优先云端：来源提示切换，回单识别调用云端
+      T.billApp.setRecognizeMode('cloud');
+      T.billApp.showPage('bank');
+      eq(billEl('bank-ocr-source').textContent, '云端识别', '优先云端模式提示');
+      T.billApp.showPage('invoice');
+      eq(billEl('invoice-recognize').hidden, false, '优先云端模式显示云端按钮');
+      T.billApp.showPage('bank');
+      T.billApp.setBillFiles('bank_slip', [f]);
+      await T.billApp.recognizeBills('bank_slip');
+      eq(cloudCalls.length, 1, '优先云端模式发起云端请求');
+      eq(T.billApp.state.bills.bank_slip.results[0].amount, 999, '云端结果落表');
+      // 自动模式沿用密钥；模式值持久化
+      T.billApp.setRecognizeMode('auto');
+      T.billApp.showPage('bank');
+      eq(billEl('bank-ocr-source').textContent, '云端识别', '自动模式有密钥走云端');
+      eq(localStorage.getItem('officetoolbox.billRecognizeMode'), 'auto', '模式持久化');
+      // 无密钥时优先云端回退本机
+      T.billApp.state.config = { configured: false, secret_id: '', secret_key: '' };
+      T.billApp.showPage('bank');
+      eq(billEl('bank-ocr-source').textContent, '本机识别', '无密钥时优先云端回退本机');
+    } finally {
+      window.fetch = realFetch;
+      T.billApp.state.config = savedConfig;
+      T.billApp.setRecognizeMode(savedMode);
+      T.billApp.state.bills.bank_slip.files = [];
+      T.billApp.state.bills.bank_slip.results = [];
+      T.billCacheClear();
+    }
+  });
   t('票据工作台: 导航直接进入 / 五页切换 / 返回工具箱', () => {
     resetSearch();
     eq(el('headerNav').querySelector('[data-cat="bill"]').textContent.trim(), '票据', '导航名称');

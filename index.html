@@ -326,48 +326,112 @@
 
         <!-- 承兑汇票 -->
         <section id="bill-page-acceptance" class="bill-page">
-          <div class="bill-upload-grid">
-            <div class="bill-panel">
-              <div class="bill-dropzone" id="bill-acceptance-dropzone" role="button" tabindex="0">
-                <div class="bill-dropzone-icon"><svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></div>
-                <div class="bill-dropzone-title">点击选择票据文件</div>
-                <div class="bill-dropzone-hint">支持 PDF、OFD、图片，可多选</div>
-                <input type="file" id="bill-acceptance-file-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.tif,.tiff" hidden>
-              </div>
-              <div class="bill-file-chips" id="bill-acceptance-file-list"></div>
-            </div>
-            <div class="bill-panel bill-side-panel">
-              <div class="bill-panel-label">批量操作</div>
-              <div class="bill-action-grid">
-                <button id="bill-acceptance-recognize" class="bill-btn bill-btn-primary" type="button" disabled>开始识别</button>
-                <button id="bill-acceptance-stop" class="bill-btn bill-btn-ghost" type="button" disabled>停止</button>
-                <button id="bill-acceptance-export" class="bill-btn bill-btn-ghost" type="button" disabled>导出 Excel</button>
-                <button id="bill-acceptance-clear" class="bill-btn bill-btn-ghost" type="button" disabled>清空</button>
-              </div>
-              <div class="bill-progress" id="bill-acceptance-progress"><div id="bill-acceptance-progress-fill"></div></div>
-              <p class="bill-status-text" id="bill-acceptance-status">请选择票据文件</p>
-              <div class="bill-summary">
-                <div><span class="bill-summary-label">识别成功</span><strong id="bill-acceptance-summary-count">0 / 0</strong></div>
-                <div class="bill-align-right"><span class="bill-summary-label">合计金额</span><strong id="bill-acceptance-summary-amount">¥0.00</strong></div>
-              </div>
-              <details class="bill-advanced">
-                <summary>导入识别结果</summary>
-                <label class="bill-field">
-                  <textarea id="bill-acceptance-ocr-json" class="bill-input bill-textarea" rows="3" placeholder='粘贴识别结果 JSON'></textarea>
-                </label>
-                <p class="bill-ocr-source" id="bill-acceptance-ocr-source">本机识别</p>
-              </details>
-            </div>
+          <div class="bill-subtabs" role="tablist" aria-label="承兑汇票功能">
+            <button id="bill-acceptance-tab-info" class="bill-subtab active" type="button" role="tab" aria-selected="true" aria-controls="bill-acceptance-panel-info" data-acceptance-tab="info">信息识别</button>
+            <button id="bill-acceptance-tab-return" class="bill-subtab" type="button" role="tab" aria-selected="false" aria-controls="bill-acceptance-panel-return" data-acceptance-tab="return">回头票识别</button>
           </div>
-          <div class="bill-results-header">
-            <div class="bill-results-heading"><h2>识别结果</h2><span id="bill-acceptance-results-count">0 条</span></div>
-            <div class="bill-result-filters" id="bill-acceptance-filters" role="group" aria-label="筛选承兑汇票结果">
-              <button type="button" class="active" data-bill-filter="all" aria-pressed="true">全部</button>
-              <button type="button" data-bill-filter="success" aria-pressed="false">成功</button>
-              <button type="button" data-bill-filter="failed" aria-pressed="false">失败</button>
+
+          <div id="bill-acceptance-panel-info" class="bill-subpanel active" role="tabpanel" aria-labelledby="bill-acceptance-tab-info">
+            <div class="bill-upload-grid">
+              <div class="bill-panel">
+                <div class="bill-dropzone" id="bill-acceptance-dropzone" role="button" tabindex="0">
+                  <div class="bill-dropzone-icon"><svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></div>
+                  <div class="bill-dropzone-title">点击选择票据文件</div>
+                  <div class="bill-dropzone-hint">支持 PDF、OFD、图片，可多选</div>
+                  <input type="file" id="bill-acceptance-file-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.tif,.tiff" hidden>
+                </div>
+                <div class="bill-file-chips" id="bill-acceptance-file-list"></div>
+              </div>
+              <div class="bill-panel bill-side-panel">
+                <div class="bill-panel-label">批量操作</div>
+                <div class="bill-action-grid">
+                  <button id="bill-acceptance-recognize" class="bill-btn bill-btn-primary" type="button" disabled>开始识别</button>
+                  <button id="bill-acceptance-stop" class="bill-btn bill-btn-ghost" type="button" disabled>停止</button>
+                  <button id="bill-acceptance-export" class="bill-btn bill-btn-ghost" type="button" disabled>导出 Excel</button>
+                  <button id="bill-acceptance-clear" class="bill-btn bill-btn-ghost" type="button" disabled>清空</button>
+                </div>
+                <div class="bill-progress" id="bill-acceptance-progress"><div id="bill-acceptance-progress-fill"></div></div>
+                <p class="bill-status-text" id="bill-acceptance-status">请选择票据文件</p>
+                <div class="bill-summary">
+                  <div><span class="bill-summary-label">识别成功</span><strong id="bill-acceptance-summary-count">0 / 0</strong></div>
+                  <div class="bill-align-right"><span class="bill-summary-label">合计金额</span><strong id="bill-acceptance-summary-amount">¥0.00</strong></div>
+                </div>
+                <details class="bill-advanced">
+                  <summary>导入识别结果</summary>
+                  <label class="bill-field">
+                    <textarea id="bill-acceptance-ocr-json" class="bill-input bill-textarea" rows="3" placeholder='粘贴识别结果 JSON'></textarea>
+                  </label>
+                  <p class="bill-ocr-source" id="bill-acceptance-ocr-source">本机识别</p>
+                </details>
+              </div>
             </div>
+            <div class="bill-results-header">
+              <div class="bill-results-heading"><h2>识别结果</h2><span id="bill-acceptance-results-count">0 条</span></div>
+              <div class="bill-result-filters" id="bill-acceptance-filters" role="group" aria-label="筛选承兑汇票结果">
+                <button type="button" class="active" data-bill-filter="all" aria-pressed="true">全部</button>
+                <button type="button" data-bill-filter="success" aria-pressed="false">成功</button>
+                <button type="button" data-bill-filter="failed" aria-pressed="false">失败</button>
+              </div>
+            </div>
+            <div id="bill-acceptance-results" class="bill-results"></div>
           </div>
-          <div id="bill-acceptance-results" class="bill-results"></div>
+
+          <div id="bill-acceptance-panel-return" class="bill-subpanel" role="tabpanel" aria-labelledby="bill-acceptance-tab-return" hidden>
+            <div class="bill-upload-grid">
+              <div class="bill-panel">
+                <div class="bill-panel-heading">
+                  <div>
+                    <h2>选择并识别票据</h2>
+                    <p>逐张识别票面背书 / 转让记录，自动汇总成流转链并检测重复公司。</p>
+                  </div>
+                </div>
+                <div class="bill-dropzone" id="bill-return-dropzone" role="button" tabindex="0">
+                  <div class="bill-dropzone-icon"><svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></div>
+                  <div class="bill-dropzone-title">点击选择票据文件</div>
+                  <div class="bill-dropzone-hint">支持 PDF、OFD、图片，可多选</div>
+                  <input type="file" id="bill-return-file-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.gif,.webp,.tif,.tiff" hidden>
+                </div>
+                <div class="bill-file-chips" id="bill-return-file-list"></div>
+                <details class="bill-advanced">
+                  <summary>高级：导入识别结果 / 手动补充</summary>
+                  <label class="bill-field">
+                    <span>识别结果 JSON（按文件顺序，每条对应一张票据）</span>
+                    <textarea id="bill-return-ocr-json" class="bill-input bill-textarea" rows="3" placeholder='粘贴识别结果 JSON 数组'></textarea>
+                  </label>
+                  <label class="bill-field">
+                    <span>手动补充背书链（识别失败时使用）</span>
+                    <textarea id="bill-return-chain-input" class="bill-input bill-textarea" rows="4" placeholder="每行一家公司，或使用 背书人 → 被背书人"></textarea>
+                  </label>
+                  <div class="bill-inline-actions">
+                    <button id="bill-return-import" class="bill-btn bill-btn-ghost" type="button">从信息识别导入</button>
+                    <button id="bill-return-example" class="bill-btn bill-btn-ghost" type="button">填入示例</button>
+                  </div>
+                  <p class="bill-ocr-source" id="bill-return-ocr-source">本机识别</p>
+                </details>
+              </div>
+              <div class="bill-panel bill-side-panel">
+                <div class="bill-panel-label">批量操作</div>
+                <div class="bill-action-grid">
+                  <button id="bill-return-check" class="bill-btn bill-btn-primary" type="button" disabled>开始识别</button>
+                  <button id="bill-return-stop" class="bill-btn bill-btn-ghost" type="button" disabled hidden>停止</button>
+                  <button id="bill-return-export" class="bill-btn bill-btn-ghost" type="button" disabled>导出 Excel</button>
+                  <button id="bill-return-clear" class="bill-btn bill-btn-ghost" type="button" disabled>清空</button>
+                </div>
+                <div class="bill-progress" id="bill-return-progress"><div id="bill-return-progress-fill"></div></div>
+                <p class="bill-status-text" id="bill-return-status">请选择票据文件</p>
+                <div class="bill-return-summary">
+                  <div><span class="bill-summary-label">票据识别成功</span><strong id="bill-return-summary-files">0 / 0</strong></div>
+                  <div><span class="bill-summary-label">流转主体</span><strong id="bill-return-summary-total">0</strong></div>
+                  <div><span class="bill-summary-label">重复公司</span><strong id="bill-return-summary-duplicates">0</strong></div>
+                  <div><span class="bill-summary-label">检测结论</span><strong id="bill-return-summary-verdict">待检测</strong></div>
+                </div>
+              </div>
+            </div>
+            <div class="bill-results-header">
+              <div class="bill-results-heading"><h2>识别结果</h2><span id="bill-return-results-count">0 条</span></div>
+            </div>
+            <div id="bill-return-results" class="bill-results"></div>
+          </div>
         </section>
 
         <!-- 发票管理 -->
@@ -609,6 +673,18 @@
             </section>
 
             <section class="bill-settings-section">
+              <h3>识别模式</h3>
+              <label class="bill-form-row"><span>识别方式</span>
+                <select id="bill-recognize-mode" class="bill-input">
+                  <option value="auto" selected>自动（有密钥走云端，否则本机）</option>
+                  <option value="local">仅本地（不上传文件）</option>
+                  <option value="cloud">优先云端（需已配置密钥）</option>
+                </select>
+              </label>
+              <p class="bill-muted">「仅本地」即使已配置密钥也不上传文件；「优先云端」在未配置密钥时会提示并回退本机识别。已导入的识别结果 JSON 始终优先使用。</p>
+            </section>
+
+            <section class="bill-settings-section">
               <h3>导入识别结果</h3>
               <label class="bill-form-row"><span>识别结果 JSON（可选）</span>
                 <textarea id="bill-ocr-json" class="bill-input bill-textarea" rows="5" placeholder='粘贴识别结果 JSON'></textarea></label>
@@ -616,6 +692,9 @@
 
             <details class="bill-settings-section bill-cloud-settings">
               <summary>云端 OCR 密钥（可选）</summary>
+              <p class="bill-muted">配置腾讯云 SecretId / SecretKey 后，银行回单、承兑汇票与发票可直接上传到腾讯云 OCR 识别（需联网）；密钥仅保存在本机浏览器。未配置时自动使用本机解析或导入的识别结果。</p>
+              <label class="bill-form-row"><span>API 代理地址（离线版选填）</span><input id="bill-cloud-proxy" class="bill-input" autocomplete="off" placeholder="http://192.168.1.10:8080"></label>
+              <p class="bill-muted">通过办公工具箱服务地址打开页面时自动使用当前站点代理；离线单文件需填写局域网服务地址，避免浏览器跨域限制。</p>
               <label class="bill-form-row"><span>SecretId</span><input id="bill-secret-id" class="bill-input" autocomplete="off" placeholder="AKID..."></label>
               <label class="bill-form-row"><span>SecretKey</span><span class="bill-input-with-btn">
                 <input id="bill-secret-key" class="bill-input" type="password" autocomplete="off" placeholder="请输入 SecretKey">

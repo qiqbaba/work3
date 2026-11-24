@@ -121,6 +121,221 @@
     const n = Number(v);
     return Number.isFinite(n) ? n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(v || '');
   }
+
+  /* ---------------- 回头票：背书链解析与重复主体检测 ---------------- */
+  // 只有明确的流转角色才算背书链主体；「银行 / 公司」等泛词会把开户行、票面字段带进链里。
+  const BILL_ENDORSEMENT_KEYS = /被背书人|背书人|出票人|收款人|承兑人|付款人|保证人|持票人|受让人|转让人|payee|drawer|accepter|acceptor|endorse|holder|buyer|seller|endorsee/i;
+  // 背书列表专有角色：出票人/收款人/承兑人等票面主体不属于背书链。
+  const BILL_ENDORSEMENT_CHAIN_KEYS = /被背书人|背书人|endorser|endorsee|endorse/i;
+  // 票面字段名/非主体片段：本地文本逐行切词时必须排除，否则「票据号码」「开户银行」会混入。
+  const BILL_ENDORSEMENT_NON_ENTITY_RE = /^(?:显示|出票|到期|汇票|票据|电子|承兑|保证|收款|付款|转让|背书)?(?:日期|时间|状态|号码|号|金额|大头|小写|大写|全称|名称|账号|帐号|地址|电话|开户行|开户银行|保证信息|保证人信息|详情|信息|全文|备注|用途|币种|字样|精品|整|有效|可流通|已收票|电子票据|商业汇票|银行承兑汇票|纸质票据)$/;
+  const BILL_ENDORSEMENT_META_RE = /^(?:第[一二三四五六七八九十百\d]+手\s*)?(?:显示全部|收票提示|票据状态|显示日期|出票日期|汇票到期日|票据号码|票面金额|人民币\(大写\)|人民币(?:大写)|电子票据详情|出票保证信息|承兑信息|开户银行|开户行|账号|帐号|全称|名称|地址|日期|时间|状态|号码|金额|大写|小写|信息|全文|备注|用途|整|可流通|已收票|暂无|无)$/;
+  const BILL_ENDORSEMENT_ORG_SUFFIX_RE = /(?:有限责任公司|股份有限公司|有限公司|公司|企业|集团|银行|分行|支行|厂|中心|合作社|事务所|研究院|商行|联社|合伙)$/;
+  const BILL_ENDORSEMENT_ROLE_RE = /^(?:第[一二三四五六七八九十百\d]+手)?(?:被背书人|出票人|收款人|背书人|承兑人|付款人|保证人|持票人|受让人|转让人)\s*[:：是为由]?\s*/;
+  const BILL_ENDORSEMENT_ROLE_ONLY_RE = /^(?:第[一二三四五六七八九十百\d]+手)?(?:被背书人|出票人|收款人|背书人|承兑人|付款人|保证人|持票人|受让人|转让人)\s*[:：]?$/;
+  const BILL_ENDORSEMENT_LABEL_RE = /((?:第[一二三四五六七八九十百\d]+手)?(?:被背书人|出票人|收款人|背书人|承兑人|付款人|保证人|持票人|受让人|转让人)\s*[:：]?)/g;
+  // PDF 文本层里「背书人名称」与公司名称分行存放，必须按标签取紧邻的值。
+  const BILL_ENDORSEMENT_TABLE_LABEL_RE = /^(?:第[一二三四五六七八九十百\d]+手)?(?:被背书人名称|背书人名称|被背书人|背书人)\s*[:：]?$/;
+  const BILL_ENDORSEMENT_TABLE_INLINE_RE = /^(?:第[一二三四五六七八九十百\d]+手)?(?:被背书人名称|背书人名称|被背书人|背书人)\s*[:：]\s*(.+)$/;
+  const BILL_ENDORSEMENT_TABLE_SKIP_RE = /^(?:不得转让标记|不得转让|可转让|背书日期|转让日期|承诺|说明|备注|出票人名称|收款人名称|承兑人名称|付款人名称|保证人名称)/;
+  const BILL_ENDORSEMENT_IGNORE = new Set([
+    '背书记录', '转让背书', '背书转让', '转让记录', '公司名称', '公司名称:', '公司', '名称',
+    '出票人', '收款人', '背书人', '被背书人', '承兑人', '付款人', '持票人', '保证人',
+    '受让人', '转让人', '无', '暂无',
+  ]);
+  function billCleanEndorsementChunk(chunk) {
+    let s = billText(chunk).trim();
+    s = s.replace(/^[-*•]+\s*/, '').replace(/^第[一二三四五六七八九十百\d]+手\s*/, '');
+    s = s.replace(/^\(?\d+[.)、]\s*/, '').replace(/^[①-⑳]\s*/, '');
+    s = s.replace(BILL_ENDORSEMENT_ROLE_RE, '');
+    s = s.replace(/^[“"'‘’《〈]+|[”"'’》〉]+$/g, '').trim();
+    return s;
+  }
+  function billNormalizeCompanyName(value) {
+    let s = billCleanEndorsementChunk(value)
+      .replace(/[！-～]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\s+/g, '')
+      .replace(/（/g, '(').replace(/）/g, ')')
+      .replace(/，/g, ',').replace(/；/g, ';').replace(/：/g, ':')
+      .replace(/[：:,，;；。、]+$/, '');
+    if (!s || /^\d+$/.test(s)) return '';
+    if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(s) || /^\d{6,8}$/.test(s)) return '';
+    return s.toUpperCase();
+  }
+  function billIsEndorsementMeta(value) {
+    const normalized = billNormalizeCompanyName(value);
+    if (!normalized || BILL_ENDORSEMENT_IGNORE.has(normalized)) return true;
+    if (BILL_ENDORSEMENT_NON_ENTITY_RE.test(normalized) || BILL_ENDORSEMENT_META_RE.test(normalized)) return true;
+    // 「电」「子」「承」「兑」等 PDF 文本层逐字片段、日期、金额、票据号都不是主体
+    if (/^[零〇壹一贰二叁三肆四伍陆柒捌玖拾佰仟万亿元角分整正负\d]+$/.test(normalized)) return true;
+    if (/^\d{4}[-/.年]/.test(normalized) || /^\d{6,}(?:[-－]\d+)*$/.test(normalized)) return true;
+    if (/^(?:承诺|说明|备注|不得|可转让|详见|本汇票)/.test(normalized)) return true;
+    if (Array.from(normalized).length < 2) return true;
+    return false;
+  }
+  function billPushEndorsementCompany(raw, out, forceLabeled) {
+    const name = billCleanEndorsementChunk(raw);
+    if (billIsEndorsementMeta(name)) return;
+    const labeled = forceLabeled === true || BILL_ENDORSEMENT_ROLE_RE.test(raw);
+    // 无角色标签的裸片段必须是机构名；带角色（出票人：/背书人：）的名称允许不带后缀。
+    if (!labeled) {
+      if (!BILL_ENDORSEMENT_ORG_SUFFIX_RE.test(name)) return;
+      // 裸银行名通常是开户行 / 承兑行字段值，不是背书链主体
+      if (/银行|分行|支行|信用社/.test(name)) return;
+    }
+    out.push(name);
+  }
+  function billPushEndorsementLine(line, out) {
+    const text = billText(line).trim();
+    if (!text) return;
+    const labeled = text.replace(BILL_ENDORSEMENT_LABEL_RE, '\n$1').split(/\r?\n/).map(part => part.trim()).filter(Boolean);
+    const parts = labeled.length > 1 ? labeled : [text];
+    for (const part of parts) {
+      part.split(/\s*(?:[-—–]{1,2}>|=>|→|[,，、;；|]|\t| {2,})\s*/)
+        .forEach(chunk => billPushEndorsementCompany(chunk, out));
+    }
+  }
+  /** 背书表值必须是机构名；「名称:」「承诺:…」等单元格标签不算主体。 */
+  function billIsEndorsementTableCellName(value) {
+    const name = billCleanEndorsementChunk(value);
+    return !!name && !billIsEndorsementMeta(name) && BILL_ENDORSEMENT_ORG_SUFFIX_RE.test(name);
+  }
+  /** PDF 文本层：只按「背书人名称 / 被背书人名称」标签取紧邻的公司名。 */
+  function billParseEndorsementTableText(text) {
+    const lines = String(text || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const out = [];
+    const pushValue = value => {
+      value.split(/\s*(?:[-—–]{1,2}>|=>|→|[,，、;；|]|\t| {2,})\s*/).forEach(chunk => {
+        if (billIsEndorsementTableCellName(chunk)) out.push(billCleanEndorsementChunk(chunk));
+      });
+    };
+    for (let i = 0; i < lines.length; i++) {
+      const inline = lines[i].match(BILL_ENDORSEMENT_TABLE_INLINE_RE);
+      if (inline) { pushValue(inline[1]); continue; }
+      if (!BILL_ENDORSEMENT_TABLE_LABEL_RE.test(lines[i])) continue;
+      for (let j = i + 1; j < Math.min(i + 6, lines.length); j++) {
+        const candidate = lines[j];
+        if (BILL_ENDORSEMENT_TABLE_LABEL_RE.test(candidate) || BILL_ENDORSEMENT_TABLE_SKIP_RE.test(candidate)) break;
+        if (billIsEndorsementMeta(candidate)) continue;
+        if (billIsEndorsementTableCellName(candidate)) { pushValue(candidate); i = j; }
+        break;
+      }
+    }
+    return out;
+  }
+  /** 同一主体作为上一手被背书人、下一手背书人连续出现时只保留一次。 */
+  function billCollapseEndorsementChain(companies) {
+    const out = [];
+    let previous = '';
+    for (const raw of companies || []) {
+      const normalized = billNormalizeCompanyName(raw);
+      if (!normalized || normalized === previous) continue;
+      out.push(billCleanEndorsementChunk(raw));
+      previous = normalized;
+    }
+    return out;
+  }
+  function billEndorsementDataToCompanies(data, options) {
+    const out = [];
+    const keys = options && options.endorsementOnly ? BILL_ENDORSEMENT_CHAIN_KEYS : BILL_ENDORSEMENT_KEYS;
+    const visit = (node, key) => {
+      if (typeof node === 'string') {
+        if (keys.test(key)) billPushEndorsementCompany(node, out, true);
+        return;
+      }
+      if (Array.isArray(node)) {
+        if (node.some(pair => Array.isArray(pair) && pair.length >= 2 && typeof pair[0] === 'string')) {
+          node.forEach(pair => {
+            if (Array.isArray(pair) && pair.length >= 2 && keys.test(billText(pair[0]))) {
+              billPushEndorsementCompany(pair[1], out, true);
+            }
+          });
+          return;
+        }
+        node.forEach(item => visit(item, key));
+        return;
+      }
+      if (!node || typeof node !== 'object') return;
+      const label = billText(node.Name || node.name || node.key || node.label || node.Field);
+      if (label && (node.Value != null || node.value != null)) {
+        const value = node.Value != null ? node.Value : node.value;
+        // 只接受明确的流转角色字段；「票面金额 / 开户银行 / 出票人名称」等不再按值后缀误收。
+        if (keys.test(label) && !BILL_ENDORSEMENT_META_RE.test(label)) {
+          billPushEndorsementCompany(value, out, true);
+          const skip = new Set(['Name', 'name', 'Value', 'value', 'key', 'label', 'Field']);
+          for (const [k, v] of Object.entries(node)) if (!skip.has(k)) visit(v, k);
+          return;
+        }
+      }
+      for (const [k, v] of Object.entries(node)) visit(v, k);
+    };
+    visit(data, '');
+    return out;
+  }
+  /** 背书/转让记录 → 有序主体名称列表；strict 模式只认背书表中的角色字段。 */
+  function billParseEndorsementChain(input, options) {
+    const text = billText(input).trim();
+    if (!text) return [];
+    const strict = !!(options && options.strict);
+    if (strict) {
+      const table = billParseEndorsementTableText(text);
+      if (table.length) return billCollapseEndorsementChain(table);
+      return [];
+    }
+    if (text.startsWith('{') || text.startsWith('[')) {
+      try {
+        const fromData = billEndorsementDataToCompanies(JSON.parse(text));
+        if (fromData.length) return billCollapseEndorsementChain(fromData);
+      } catch (e) { /* 非 JSON 时按普通文本继续解析 */ }
+    }
+    const out = [];
+    text.split(/\r?\n/).forEach(line => billPushEndorsementLine(line, out));
+    return billCollapseEndorsementChain(out);
+  }
+  /** 检测背书链中重复出现的公司；重复即视为疑似回头票。 */
+  function billDetectEndorsementDuplicates(input) {
+    const companies = Array.isArray(input) ? input : billParseEndorsementChain(input);
+    const chain = [];
+    for (const raw of companies) {
+      const name = billCleanEndorsementChunk(raw);
+      const normalized = billNormalizeCompanyName(name);
+      if (!name || !normalized || BILL_ENDORSEMENT_IGNORE.has(normalized)) continue;
+      chain.push({ position: chain.length + 1, name, normalized });
+    }
+    const grouped = new Map();
+    chain.forEach(item => {
+      if (!grouped.has(item.normalized)) {
+        grouped.set(item.normalized, { name: item.name, normalized: item.normalized, positions: [], names: [] });
+      }
+      const entry = grouped.get(item.normalized);
+      entry.positions.push(item.position);
+      entry.names.push(item.name);
+    });
+    const duplicates = Array.from(grouped.values())
+      .filter(entry => entry.positions.length > 1)
+      .sort((a, b) => a.positions[0] - b.positions[0]);
+    return {
+      total: chain.length,
+      unique: grouped.size,
+      chain,
+      duplicates,
+      isReturnTicket: duplicates.length > 0,
+    };
+  }
+  /** OCR 响应 → 有序背书主体列表；只取背书列表角色，兼容 Name/Value 与 item 数组。 */
+  function billExtractCompaniesFromOcrData(data) {
+    const companies = billEndorsementDataToCompanies(data, { endorsementOnly: true });
+    if (companies.length) return billCollapseEndorsementChain(companies);
+    if (!data || typeof data !== 'object' || data.Error) return [];
+    const parsed = billParseBillResult(data, true);
+    const out = [];
+    (parsed.items || []).forEach(([key, value]) => {
+      if (BILL_ENDORSEMENT_CHAIN_KEYS.test(billText(key))) billPushEndorsementCompany(value, out, true);
+    });
+    return billCollapseEndorsementChain(out);
+  }
+
   function billNormalizeNumber(v) {
     const text = billText(v).replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
     if (/^\d+$/.test(text)) return text.replace(/^0+/, '') || '0';
@@ -427,6 +642,193 @@
     return out;
   }
 
+  /* ---------------- 腾讯云 OCR（TC3-HMAC-SHA256 签名 + 本地转发） ----------------
+     与 PyWork2 的 OCRService 同款接口：银行回单 BankSlipOCR，
+     发票 / 承兑汇票 RecognizeGeneralInvoice（PDF 开启多页识别）。
+     腾讯云接口不允许浏览器带自定义签名头跨域直连，因此优先经同源服务转发；
+     file:// 离线版可通过系统设置指定局域网服务地址。
+     限频按最严格的通用票据 5 次/秒留余量，匀速放行 4 次/秒；
+     遇 RequestLimitExceeded 指数退避重试（首次 + 最多 3 次）。 */
+  const BILL_CLOUD_HOST = 'ocr.tencentcloudapi.com';
+  const BILL_CLOUD_SERVICE = 'ocr';
+  const BILL_CLOUD_VERSION = '2018-11-19';
+  const BILL_CLOUD_REGION = 'ap-shanghai';
+  const BILL_CLOUD_PROXY_PATH = '/api/cloud/ocr';
+  const BILL_CLOUD_INTERVAL = 250; // 4 次/秒
+  const BILL_CLOUD_MAX_ATTEMPTS = 4;
+  let billCloudNextSlot = 0;
+
+  function billStoredCloudProxy() {
+    try { return localStorage.getItem('officetoolbox.billCloudProxy') || ''; }
+    catch (e) { return ''; }
+  }
+  function billConfiguredCloudProxy(cfg) {
+    return billText((cfg && cfg.cloud_proxy) || billStoredCloudProxy()).trim();
+  }
+  function billCloudProxyUrl(cfg) {
+    const configured = billConfiguredCloudProxy(cfg);
+    if (configured) {
+      try {
+        const url = new URL(configured);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+        return new URL(BILL_CLOUD_PROXY_PATH, url.origin).toString();
+      } catch (e) { return ''; }
+    }
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      try { return new URL(BILL_CLOUD_PROXY_PATH, location.href).toString(); }
+      catch (e) { return BILL_CLOUD_PROXY_PATH; }
+    }
+    return '';
+  }
+  function billCloudNetworkError(e, proxied) {
+    const raw = e && e.message ? e.message : String(e);
+    if (/Failed to fetch|NetworkError|Load failed/i.test(raw)) {
+      return proxied
+        ? '云端代理连接失败：请确认办公工具箱服务正在运行，或检查系统设置中的代理地址。'
+        : '浏览器无法直连腾讯云（CORS）。请通过办公工具箱服务地址打开页面，或在系统设置中配置云端代理地址。';
+    }
+    return raw;
+  }
+
+  function billHmacSha256(keyBytes, msgBytes) {
+    let key = keyBytes;
+    if (key.length > 64) key = sha256Bytes(key);
+    const pad = new Uint8Array(64);
+    pad.set(key);
+    const inner = new Uint8Array(64), outer = new Uint8Array(64);
+    for (let i = 0; i < 64; i++) { inner[i] = pad[i] ^ 0x36; outer[i] = pad[i] ^ 0x5c; }
+    return sha256Bytes(concatBytes([outer, sha256Bytes(concatBytes([inner, msgBytes]))]));
+  }
+  function billTc3Sign(opts) {
+    const timestamp = opts.timestamp;
+    const date = new Date(timestamp * 1000).toISOString().slice(0, 10);
+    const payload = typeof opts.payload === 'string' ? opts.payload : JSON.stringify(opts.payload);
+    const canonicalRequest = ['POST', '/', '',
+      'content-type:application/json; charset=utf-8\nhost:' + BILL_CLOUD_HOST + '\nx-tc-action:' + opts.action.toLowerCase() + '\n',
+      'content-type;host;x-tc-action', bytesToHex(sha256Bytes(utf8ToBytes(payload)))].join('\n');
+    const credentialScope = date + '/' + BILL_CLOUD_SERVICE + '/tc3_request';
+    const stringToSign = ['TC3-HMAC-SHA256', String(timestamp), credentialScope,
+      bytesToHex(sha256Bytes(utf8ToBytes(canonicalRequest)))].join('\n');
+    const enc = utf8ToBytes;
+    const secretDate = billHmacSha256(enc('TC3' + opts.secretKey), enc(date));
+    const secretService = billHmacSha256(secretDate, enc(BILL_CLOUD_SERVICE));
+    const secretSigning = billHmacSha256(secretService, enc('tc3_request'));
+    const signature = bytesToHex(billHmacSha256(secretSigning, enc(stringToSign)));
+    return {
+      payload, timestamp,
+      authorization: 'TC3-HMAC-SHA256 Credential=' + opts.secretId + '/' + credentialScope +
+        ', SignedHeaders=content-type;host;x-tc-action, Signature=' + signature,
+    };
+  }
+  async function billCloudAcquireSlot() {
+    const now = Date.now();
+    const start = Math.max(now, billCloudNextSlot);
+    billCloudNextSlot = start + BILL_CLOUD_INTERVAL;
+    if (start > now) await new Promise(r => setTimeout(r, start - now));
+  }
+  /** 发起一次云端 OCR 请求；返回与 Python SDK 同构的响应对象（错误在 Response.Error）。 */
+  async function billCloudRequest(action, params, config) {
+    const cfg = config || {};
+    if (!cfg.secret_id || !cfg.secret_key) {
+      return { Error: '请先在“系统设置”中配置腾讯云 SecretId / SecretKey' };
+    }
+    const proxyUrl = billCloudProxyUrl(cfg);
+    const directUrl = 'https://' + BILL_CLOUD_HOST + '/';
+    for (let attempt = 0; attempt < BILL_CLOUD_MAX_ATTEMPTS; attempt++) {
+      await billCloudAcquireSlot();
+      let resp;
+      try {
+        const signed = billTc3Sign({
+          action, payload: params, secretId: cfg.secret_id, secretKey: cfg.secret_key,
+          timestamp: Math.floor(Date.now() / 1000),
+        });
+        let http;
+        if (proxyUrl) {
+          http = await fetch(proxyUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            body: JSON.stringify({
+              action,
+              payload: signed.payload,
+              authorization: signed.authorization,
+              timestamp: String(signed.timestamp),
+              region: cfg.region || BILL_CLOUD_REGION,
+            }),
+          });
+          // 旧版服务端没有转发接口时退回直连；新版服务端不会命中此分支。
+          if ((http.status === 404 || http.status === 405) && !billConfiguredCloudProxy(cfg)) {
+            http = await fetch(directUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Authorization': signed.authorization,
+                'X-TC-Action': action,
+                'X-TC-Version': BILL_CLOUD_VERSION,
+                'X-TC-Timestamp': String(signed.timestamp),
+                'X-TC-Region': cfg.region || BILL_CLOUD_REGION,
+              },
+              body: signed.payload,
+            });
+          }
+        } else {
+          http = await fetch(directUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Authorization': signed.authorization,
+              'X-TC-Action': action,
+              'X-TC-Version': BILL_CLOUD_VERSION,
+              'X-TC-Timestamp': String(signed.timestamp),
+              'X-TC-Region': cfg.region || BILL_CLOUD_REGION,
+            },
+            body: signed.payload,
+          });
+        }
+        let data;
+        try { data = await http.json(); }
+        catch (e) { throw new Error('云端返回内容不是有效 JSON'); }
+        if (!http.ok) {
+          const err = data && data.Response && data.Response.Error;
+          throw new Error(billText(err && (err.Message || err.Code)) || ('HTTP ' + http.status));
+        }
+        resp = (data && data.Response) ? data.Response : { Error: '云端返回格式异常' };
+      } catch (e) {
+        return { Error: '云端请求失败：' + billCloudNetworkError(e, !!proxyUrl) };
+      }
+      const code = resp && resp.Error ? String(resp.Error.Code || '') : '';
+      if (!code.startsWith('RequestLimitExceeded') || attempt === BILL_CLOUD_MAX_ATTEMPTS - 1) return resp;
+      const delay = Math.min(4000, 500 * Math.pow(2, attempt)) + Math.random() * 200;
+      await new Promise(r => setTimeout(r, delay));
+    }
+    return { Error: '云端识别失败：限频重试次数已用尽' };
+  }
+  async function billCloudOcrFile(file, mode, config) {
+    try {
+      if (billExt(file.name) === '.ofd') return { Error: 'OFD 需先转换为 PDF 或图片后再进行云端识别' };
+      const base64 = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+      const isPdf = billExt(file.name) === '.pdf';
+      if (mode === 'bank_slip') {
+        const params = { ImageBase64: base64 };
+        if (isPdf) params.IsPdf = true;
+        return await billCloudRequest('BankSlipOCR', params, config);
+      }
+      const params = { ImageBase64: base64, EnableMultiplePage: true };
+      if (isPdf) params.EnablePdf = true;
+      if (mode !== 'acceptance') params.EnableOther = true;
+      return await billCloudRequest('RecognizeGeneralInvoice', params, config);
+    } catch (e) {
+      return { Error: '读取文件失败：' + (e && e.message ? e.message : e) };
+    }
+  }
+  /** 云端响应 → 展示用错误文本；无错误返回空串。 */
+  function billCloudError(data) {
+    if (!data || typeof data !== 'object') return '云端返回格式异常';
+    const err = data.Error;
+    if (!err) return '';
+    if (typeof err === 'string') return err;
+    return [err.Code, err.Message].filter(Boolean).join('：') || '识别失败';
+  }
+
   /* ---------------- 云端 OCR 响应解析（与原项目同款字段规则） ---------------- */
   function billParseBillResult(data, isAcceptance) {
     const items = [];
@@ -703,10 +1105,14 @@
   async function billBuildRecord(file, opts) {
     const o = opts || {};
     let rec = billEmptyRecord(file);
+    const cloud = o.cloudConfig && o.cloudConfig.secret_id && o.cloudConfig.secret_key ? o.cloudConfig : null;
     if (o.useCache !== false) {
       const hit = billCacheGet(file);
-      // 本次导入了 OCR 结果时必须重新解析合并，不能让缓存把新结果挡在门外。
-      if (hit && !o.ocrData) return { ...rec, ...hit, file, path: file.name, file_name: file.name, from_cache: true };
+      // 本次导入了 OCR 结果时必须重新解析合并，不能让缓存把新结果挡在门外；
+      // 云端识别要拿最新结果，仅当缓存本身已是云端识别成功时才直接复用。
+      if (hit && !o.ocrData && (!cloud || (hit.from_ocr && hit.status === '识别成功'))) {
+        return { ...rec, ...hit, file, path: file.name, file_name: file.name, from_cache: true };
+      }
     }
     const filenameNumber = billApplyFilenameNumber(rec);
     const ext = billExt(file.name);
@@ -740,10 +1146,17 @@
     }
     // 二维码 / 文件名号码优先，PDF 文本层只补齐缺失字段，避免明细数字误覆盖
     if (parsedText) billMergeTextFields(rec, parsedText, true);
-    if (o.ocrData && typeof o.ocrData === 'object') {
+    let ocrData = o.ocrData;
+    if (!ocrData && cloud) {
+      const resp = await billCloudOcrFile(file, 'invoice', cloud);
+      const errText = billCloudError(resp);
+      if (errText) rec.error = rec.error ? rec.error + '；' + errText : errText;
+      else ocrData = resp;
+    }
+    if (ocrData && typeof ocrData === 'object') {
       const localItems = billRecordItems(rec);
       const localAmount = rec.amount;
-      billApplyInvoiceResponse(rec, o.ocrData);
+      billApplyInvoiceResponse(rec, ocrData);
       rec.from_ocr = true;
       if (!rec.amount) rec.amount = localAmount;
       for (const pair of localItems) if (!rec.items.some(x => x[0] === pair[0])) rec.items.push(pair);

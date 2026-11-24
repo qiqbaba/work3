@@ -16,10 +16,13 @@
   const billState = {
     page: 'bank',
     config: { configured: false, secret_id: '', secret_key: '' },
+    recognizeMode: 'auto', // auto | local | cloud
     bills: {
       bank_slip: { files: [], results: [], running: false, cancel: false, filter: 'all' },
       acceptance: { files: [], results: [], running: false, cancel: false, filter: 'all' },
     },
+    acceptanceTab: 'info', // info | return
+    returnTicket: { files: [], results: [], running: false, cancel: false, text: '', result: null },
     invoice: {
       folder: '', includeSub: false, files: [], sourceFiles: [], records: [], preview: [], previewError: '',
       running: false, merging: false, cancel: false, filterText: '', filterStatus: 'all',
@@ -36,6 +39,7 @@
     return !!(
       billState.bills.bank_slip.running
       || billState.bills.acceptance.running
+      || billState.returnTicket.running
       || billState.invoice.running
       || billState.invoice.merging
       || billState.compare.running
@@ -90,6 +94,10 @@
   function billActiveOcrText() {
     // 本页输入优先于系统设置中的全局 JSON，避免局部输入被静默忽略。
     if (billState.page === 'bank' || billState.page === 'acceptance') {
+      if (billState.page === 'acceptance' && billState.acceptanceTab === 'return') {
+        const ret = billQ('return-ocr-json');
+        if (ret && ret.value.trim()) return ret.value;
+      }
       const local = billQ(billState.page + '-ocr-json');
       if (local && local.value.trim()) return local.value;
     }
@@ -101,28 +109,59 @@
     const global = billQ('ocr-json');
     return !!(global && global.value.trim());
   }
+  function billCloudReady() {
+    return !!(billState.config.configured && billState.config.secret_id && billState.config.secret_key);
+  }
+  /* 识别模式下拉：auto=有密钥走云端否则本机；local=强制本机；cloud=优先云端（无密钥回退本机） */
+  function billCloudAllowed() {
+    return billState.recognizeMode !== 'local' && billCloudReady();
+  }
+  function billSetRecognizeMode(mode) {
+    billState.recognizeMode = ['auto', 'local', 'cloud'].includes(mode) ? mode : 'auto';
+    const select = billQ('recognize-mode');
+    if (select) select.value = billState.recognizeMode;
+    try { localStorage.setItem('officetoolbox.billRecognizeMode', billState.recognizeMode); } catch (e) { /* ignore */ }
+    billUpdateOcrSourceHints();
+    billUpdateInvoiceControls();
+  }
+  function billLoadRecognizeMode() {
+    let saved = 'auto';
+    try { saved = localStorage.getItem('officetoolbox.billRecognizeMode') || 'auto'; } catch (e) { /* ignore */ }
+    billSetRecognizeMode(saved);
+  }
 
   function billUpdateOcrSourceHints() {
     const globalReady = billGlobalOcrAvailable();
+    const cloudReady = billCloudAllowed();
+    const sourceText = (localReady) => localReady || globalReady
+      ? '已导入识别结果'
+      : (cloudReady ? '云端识别' : '本机识别');
     ['bank', 'acceptance'].forEach(prefix => {
       const hint = billQ(prefix + '-ocr-source');
       if (!hint) return;
       const local = billQ(prefix + '-ocr-json');
       const localReady = !!(local && local.value.trim());
-      hint.textContent = localReady
-        ? '已导入识别结果'
-        : (globalReady ? '已导入识别结果' : '本机识别');
-      hint.classList.toggle('is-global', !localReady && globalReady);
+      hint.textContent = sourceText(localReady);
+      hint.classList.toggle('is-global', !localReady && (globalReady || cloudReady));
     });
+    const returnHint = billQ('return-ocr-source');
+    if (returnHint) {
+      const ret = billQ('return-ocr-json');
+      const retReady = !!(ret && ret.value.trim());
+      returnHint.textContent = sourceText(retReady);
+      returnHint.classList.toggle('is-global', !retReady && (globalReady || cloudReady));
+    }
     const invoiceHint = billQ('invoice-ocr-source');
     if (invoiceHint) {
-      invoiceHint.textContent = globalReady
-        ? '已导入识别结果'
-        : '本机识别';
-      invoiceHint.classList.toggle('is-global', globalReady);
+      invoiceHint.textContent = sourceText(false);
+      invoiceHint.classList.toggle('is-global', globalReady || cloudReady);
     }
     const invoiceCloud = billQ('invoice-recognize');
-    if (invoiceCloud) invoiceCloud.hidden = !globalReady;
+    if (invoiceCloud) {
+      invoiceCloud.hidden = !(globalReady || cloudReady);
+      invoiceCloud.textContent = globalReady ? '使用导入结果' : '云端识别';
+      invoiceCloud.title = globalReady ? '使用已导入的识别结果' : '上传文件到腾讯云 OCR 识别';
+    }
   }
 
   /* ---------------------------------------------------------------- 导航 */
@@ -156,15 +195,19 @@
 
   /* ------------------------------------------------------------ 系统设置 */
   function billLoadConfig() {
+    let cloudProxy = '';
+    try { cloudProxy = localStorage.getItem('officetoolbox.billCloudProxy') || ''; } catch (e) { /* ignore */ }
     try {
       const raw = JSON.parse(localStorage.getItem('officetoolbox.billConfig') || '{}');
       billState.config = {
         configured: !!(raw.secret_id && raw.secret_key),
         secret_id: raw.secret_id || '', secret_key: raw.secret_key || '',
+        cloud_proxy: cloudProxy,
       };
     } catch (e) { /* ignore */ }
     billQ('secret-id').value = billState.config.secret_id;
     billQ('secret-key').value = billState.config.secret_key;
+    billQ('cloud-proxy').value = cloudProxy;
     billUpdateConfigUI();
   }
   function billUpdateConfigUI() {
@@ -178,17 +221,36 @@
     const id = billQ('secret-id').value.trim();
     const key = billQ('secret-key').value.trim();
     if (!id || !key) { billToast('请填写完整的 SecretId 和 SecretKey', 'warn'); return; }
-    billState.config = { configured: true, secret_id: id, secret_key: key };
-    try { localStorage.setItem('officetoolbox.billConfig', JSON.stringify(billState.config)); } catch (e) { /* ignore */ }
+    const proxyInput = billQ('cloud-proxy').value.trim();
+    let proxy = '';
+    if (proxyInput) {
+      try {
+        const url = new URL(proxyInput);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('bad protocol');
+        proxy = url.origin;
+      } catch (e) { billToast('API 代理地址需为 http:// 或 https:// 开头的有效地址', 'warn'); return; }
+    }
+    billState.config = { configured: true, secret_id: id, secret_key: key, cloud_proxy: proxy };
+    try {
+      localStorage.setItem('officetoolbox.billConfig', JSON.stringify(billState.config));
+      if (proxy) localStorage.setItem('officetoolbox.billCloudProxy', proxy);
+      else localStorage.removeItem('officetoolbox.billCloudProxy');
+    } catch (e) { /* ignore */ }
+    billQ('cloud-proxy').value = proxy;
     billUpdateConfigUI();
-    billToast('密钥已保存到本机', 'success');
+    billUpdateOcrSourceHints();
+    billUpdateInvoiceControls();
+    billToast('密钥已保存到本机，可开始云端识别', 'success');
   }
   function billClearConfig() {
-    billState.config = { configured: false, secret_id: '', secret_key: '' };
+    const cloudProxy = billState.config.cloud_proxy || '';
+    billState.config = { configured: false, secret_id: '', secret_key: '', cloud_proxy: cloudProxy };
     try { localStorage.removeItem('officetoolbox.billConfig'); } catch (e) { /* ignore */ }
     billQ('secret-id').value = '';
     billQ('secret-key').value = '';
     billUpdateConfigUI();
+    billUpdateOcrSourceHints();
+    billUpdateInvoiceControls();
     billToast('本机保存的密钥已清除', 'success');
   }
 
@@ -232,7 +294,7 @@
       return `<article class="bill-result-card"><div class="bill-result-head"><div class="bill-file-icon">${icon}</div>
         <div class="bill-result-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
         <span class="bill-status bill-status-running">识别中</span></div>
-        <div class="bill-result-pending"><span class="bill-mini-spinner"></span>正在解析本地票据…</div></article>`;
+        <div class="bill-result-pending"><span class="bill-mini-spinner"></span>${billCloudAllowed() ? '正在云端识别票据…' : '正在解析本地票据…'}</div></article>`;
     }
     if (!result.ok) {
       return `<article class="bill-result-card"><div class="bill-result-head"><div class="bill-file-icon error">${icon}</div>
@@ -337,7 +399,11 @@
       await new Promise(r => setTimeout(r, 0));
       let data;
       if (ocrList[i]) data = ocrList[i];
-      else {
+      else if (billCloudAllowed()) {
+        data = await billCloudOcrFile(file, mode, billState.config);
+        const cloudErr = billCloudError(data);
+        if (cloudErr) data = { Error: cloudErr };
+      } else {
         const analysis = await billAnalyzeFile(file, false);
         data = billLocalBillOcr(analysis, file);
         if (analysis.error) data.Error = analysis.error;
@@ -400,6 +466,373 @@
     const blob = await billResultsToXlsx(finished);
     triggerDownload(blob, (mode === 'bank_slip' ? '银行回单' : '承兑汇票') + '识别结果.xlsx');
     billToast(`已导出 ${finished.length} 条记录`, 'success');
+  }
+
+  /* ---------------------------------------------- 承兑汇票：回头票识别 */
+  const BILL_RETURN_EXAMPLE = [
+    '出票人：甲公司',
+    '背书人：乙公司 -> 被背书人：丙公司',
+    '背书人：甲公司',
+    '被背书人：丁公司',
+  ].join('\n');
+
+  function billShowAcceptanceTab(tab) {
+    const next = tab === 'return' ? 'return' : 'info';
+    billState.acceptanceTab = next;
+    billView.querySelectorAll('[data-acceptance-tab]').forEach(btn => {
+      const active = btn.dataset.acceptanceTab === next;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+    });
+    ['info', 'return'].forEach(name => {
+      const panel = billQ('acceptance-panel-' + name);
+      if (!panel) return;
+      panel.classList.toggle('active', name === next);
+      panel.hidden = name !== next;
+    });
+    billResetContentScroll();
+  }
+  function billReturnText() {
+    const input = billQ('return-chain-input');
+    return input ? input.value : '';
+  }
+  function billSetReturnFiles(files) {
+    const bucket = billState.returnTicket;
+    if (bucket.running) return;
+    const list = Array.from(files || []).filter(f => BILL_SUPPORTED.test(f.name));
+    bucket.files = list;
+    bucket.results = [];
+    bucket.result = null;
+    bucket.cancel = false;
+    billRenderReturnFiles();
+    billRenderReturnResult();
+    billSetReturnSummary();
+    billSetProgress('return', 0);
+    billSetStatus('return', list.length ? `已选择 ${list.length} 个文件` : '请选择票据文件');
+  }
+  function billRenderReturnFiles() {
+    const bucket = billState.returnTicket;
+    const box = billQ('return-file-list');
+    if (!box) return;
+    box.innerHTML = bucket.files.map((file, i) => `
+      <span class="bill-file-chip"><span class="bill-file-chip-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>
+      <button class="bill-chip-x" type="button" data-remove="${i}" ${bucket.running ? 'disabled' : ''}>×</button></span>`).join('');
+    billUpdateReturnControls();
+  }
+  function billUpdateReturnControls() {
+    const bucket = billState.returnTicket;
+    const hasInput = !!(bucket.files.length || billReturnText().trim());
+    const check = billQ('return-check');
+    const stop = billQ('return-stop');
+    const exportBtn = billQ('return-export');
+    const clear = billQ('return-clear');
+    const zone = billQ('return-dropzone');
+    if (check) check.disabled = bucket.running || !hasInput;
+    if (stop) { stop.disabled = !bucket.running; stop.hidden = !bucket.running; }
+    if (exportBtn) exportBtn.disabled = bucket.running || !bucket.result;
+    if (clear) clear.disabled = bucket.running || (!hasInput && !bucket.result);
+    if (zone) {
+      zone.classList.toggle('disabled', bucket.running);
+      zone.setAttribute('aria-disabled', String(bucket.running));
+    }
+    if (check) {
+      const actionGrid = check.closest('.bill-action-grid');
+      if (actionGrid) {
+        const visibleCount = Array.from(actionGrid.children).filter(child => !child.hidden).length;
+        actionGrid.classList.toggle('single-action', visibleCount <= 1);
+      }
+    }
+  }
+  function billSetReturnSummary() {
+    const bucket = billState.returnTicket;
+    const finished = bucket.results.filter(r => r && !r.pending);
+    const success = finished.filter(r => r.ok);
+    const result = bucket.result;
+    const files = billQ('return-summary-files');
+    const total = billQ('return-summary-total');
+    const dup = billQ('return-summary-duplicates');
+    const verdict = billQ('return-summary-verdict');
+    if (files) files.textContent = `${success.length} / ${bucket.files.length || finished.length}`;
+    if (total) total.textContent = String(result ? result.total : success.reduce((s, r) => s + (r.companies || []).length, 0));
+    if (dup) dup.textContent = String(result ? result.duplicates.length : 0);
+    if (!verdict) return;
+    verdict.classList.remove('risk', 'safe');
+    if (!result) { verdict.textContent = '待检测'; return; }
+    if (result.isReturnTicket) {
+      verdict.textContent = '疑似回头票';
+      verdict.classList.add('risk');
+    } else {
+      verdict.textContent = '未发现重复';
+      verdict.classList.add('safe');
+    }
+  }
+  function billRenderReturnResult() {
+    const bucket = billState.returnTicket;
+    const box = billQ('return-results');
+    if (!box) return;
+    const count = billQ('return-results-count');
+    if (count) count.textContent = `${bucket.results.length} 个文件`
+      + (bucket.result ? ` · ${bucket.result.duplicates.length} 家重复公司` : '');
+    if (!bucket.results.length && !bucket.result) {
+      box.innerHTML = '<div class="bill-empty-state"><strong>还没有识别结果</strong><span>选择票据文件后点击「开始识别」</span></div>';
+      return;
+    }
+    const fileCards = bucket.results.map(result => {
+      const name = result.file_name || '未知文件';
+      const icon = billFileExt(name);
+      if (result.pending) {
+        return `<article class="bill-result-card"><div class="bill-result-head"><div class="bill-file-icon">${icon}</div>
+          <div class="bill-result-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
+          <span class="bill-status bill-status-running">识别中</span></div>
+          <div class="bill-result-pending"><span class="bill-mini-spinner"></span>正在提取背书记录…</div></article>`;
+      }
+      if (!result.ok) {
+        return `<article class="bill-result-card"><div class="bill-result-head"><div class="bill-file-icon error">${icon}</div>
+          <div class="bill-result-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
+          <span class="bill-status bill-status-failed">识别失败</span></div>
+          <div class="bill-result-error">${escapeHtml(result.error || '识别失败')}</div></article>`;
+      }
+      const preview = (result.companies || []).slice(0, 8).join(' → ') || '未提取到背书主体';
+      return `<article class="bill-result-card"><div class="bill-result-head"><div class="bill-file-icon">${icon}</div>
+        <div class="bill-result-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
+        <span class="bill-status bill-status-success">已提取 ${result.companies.length} 个主体</span></div>
+        <div class="bill-result-body"><div class="bill-duplicate-positions">${escapeHtml(preview)}</div></div></article>`;
+    }).join('');
+    const result = bucket.result;
+    if (!result || !result.chain.length) {
+      box.innerHTML = fileCards;
+      return;
+    }
+    const duplicateMap = new Map();
+    result.duplicates.forEach(d => d.positions.forEach(pos => duplicateMap.set(pos, d)));
+    const chainHtml = result.chain.map(item => {
+      const duplicate = duplicateMap.has(item.position);
+      return `<span class="bill-chain-node${duplicate ? ' duplicate' : ''}" title="第 ${item.position} 手">${item.position}. ${escapeHtml(item.name)}</span>`;
+    }).join('<span class="bill-chain-arrow" aria-hidden="true">→</span>');
+    const duplicateCards = result.duplicates.map((d, i) => `
+      <article class="bill-result-card risk">
+        <div class="bill-result-head">
+          <div class="bill-file-icon error">${i + 1}</div>
+          <div class="bill-result-name" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</div>
+          <span class="bill-status bill-status-failed">重复主体</span>
+        </div>
+        <div class="bill-result-body">
+          <div class="bill-duplicate-positions">出现位置：第 <strong>${d.positions.join('、')}</strong> 手；共 ${d.positions.length} 次</div>
+        </div>
+      </article>`).join('');
+    const normalCard = `
+      <article class="bill-result-card">
+        <div class="bill-result-head">
+          <div class="bill-file-icon">OK</div>
+          <div class="bill-result-name">未发现重复公司</div>
+          <span class="bill-status bill-status-success">正常</span>
+        </div>
+        <div class="bill-result-body">
+          <div class="bill-duplicate-positions">共 ${result.total} 个流转主体，均为首次出现。</div>
+        </div>
+      </article>`;
+    const aggregate = `
+      <article class="bill-result-card">
+        <div class="bill-result-head">
+          <div class="bill-file-icon">链</div>
+          <div class="bill-result-name">汇总背书流转顺序</div>
+          <span class="bill-status ${result.isReturnTicket ? 'bill-status-failed' : 'bill-status-success'}">${result.isReturnTicket ? '疑似回头票' : '正常'}</span>
+        </div>
+        <div class="bill-result-body"><div class="bill-chain">${chainHtml}</div></div>
+      </article>
+      ${result.duplicates.length ? duplicateCards : normalCard}`;
+    box.innerHTML = aggregate + fileCards;
+  }
+  function billSetReturnText(text) {
+    const input = billQ('return-chain-input');
+    if (!input) return;
+    input.value = billText(text || '');
+    billState.returnTicket.text = input.value;
+    billState.returnTicket.result = null;
+    billRenderReturnResult();
+    billSetReturnSummary();
+    billUpdateReturnControls();
+    billSetStatus('return', input.value.trim()
+      ? (billState.returnTicket.files.length ? '已补充背书链，点击「开始识别」重新检测' : '已填写背书链，点击「开始识别」')
+      : (billState.returnTicket.files.length ? '已选择票据文件' : '请选择票据文件'));
+  }
+  async function billRunReturnCheck() {
+    const bucket = billState.returnTicket;
+    if (bucket.running) return;
+    const manualCompanies = billParseEndorsementChain(billReturnText());
+    if (!bucket.files.length && !manualCompanies.length) {
+      billToast('请选择票据文件，或在高级选项中补充背书链', 'warn');
+      return;
+    }
+    const ocrList = billOcrList(billActiveOcrText());
+    bucket.running = true;
+    bucket.cancel = false;
+    bucket.result = null;
+    bucket.results = bucket.files.map(file => ({ pending: true, ok: false, file_name: file.name, companies: [], error: '' }));
+    billRenderReturnFiles();
+    billRenderReturnResult();
+    billSetReturnSummary();
+    billUpdateReturnControls();
+    billSetProgress('return', 0);
+    billSetStatus('return', '开始识别…');
+    for (let i = 0; i < bucket.files.length; i++) {
+      if (bucket.cancel) break;
+      const file = bucket.files[i];
+      billSetStatus('return', `正在识别 ${i + 1}/${bucket.files.length}：${file.name}`);
+      await new Promise(r => setTimeout(r, 0));
+      let companies = [];
+      let error = '';
+      try {
+        if (ocrList[i]) {
+          companies = billExtractCompaniesFromOcrData(ocrList[i]);
+        } else if (billCloudAllowed()) {
+          const data = await billCloudOcrFile(file, 'acceptance', billState.config);
+          const cloudErr = billCloudError(data);
+          if (cloudErr) error = cloudErr;
+          else companies = billExtractCompaniesFromOcrData(data);
+        } else {
+          const analysis = await billAnalyzeFile(file, false);
+          if (analysis.error) error = analysis.error;
+          else {
+            companies = billParseEndorsementChain(analysis.text, { strict: true });
+            if (!companies.length) {
+              companies = billCollapseEndorsementChain(
+                billEndorsementDataToCompanies(billLocalBillOcr(analysis, file), { endorsementOnly: true }));
+            }
+          }
+        }
+        if (!error && !companies.length) error = '未识别到背书 / 转让主体';
+      } catch (e) {
+        error = '识别失败：' + (e && e.message ? e.message : e);
+      }
+      bucket.results[i] = {
+        pending: false, ok: !error && companies.length > 0,
+        file_name: file.name, companies, error,
+      };
+      billRenderReturnResult();
+      billSetReturnSummary();
+      billSetProgress('return', (i + 1) / bucket.files.length);
+    }
+    const stopped = bucket.cancel;
+    bucket.running = false;
+    bucket.cancel = false;
+    if (stopped) {
+      bucket.results = bucket.results.map(result => result && result.pending
+        ? { ...result, pending: false, ok: false, error: '任务已停止，此文件尚未识别' }
+        : result);
+    }
+    const allCompanies = bucket.results.filter(r => r.ok)
+      .reduce((arr, r) => arr.concat(r.companies || []), [])
+      .concat(manualCompanies);
+    if (allCompanies.length) {
+      bucket.result = billDetectEndorsementDuplicates(allCompanies);
+      const text = stopped
+        ? `已停止，完成 ${bucket.results.filter(r => r.ok).length}/${bucket.files.length}；发现 ${bucket.result.duplicates.length} 家重复公司`
+        : `识别完成：${bucket.result.total} 个主体，发现 ${bucket.result.duplicates.length} 家重复公司`;
+      billSetStatus('return', text);
+      billToast(bucket.result.isReturnTicket
+        ? `发现 ${bucket.result.duplicates.length} 家重复公司，疑似回头票`
+        : '未发现重复公司', bucket.result.isReturnTicket ? 'warn' : 'success');
+    } else {
+      billSetStatus('return', stopped ? '已停止，未获得可检测的背书记录' : '未识别到背书记录，可在高级选项中手动补充');
+      billToast('未识别到背书记录', 'warn');
+    }
+    billRenderReturnFiles();
+    billRenderReturnResult();
+    billSetReturnSummary();
+    billUpdateReturnControls();
+    billSetProgress('return', stopped
+      ? (bucket.files.length ? bucket.results.filter(r => !r.pending).length / bucket.files.length : 0)
+      : 1);
+    if (stopped) {
+      const bar = billQ('return-progress');
+      if (bar) bar.classList.remove('is-done');
+    }
+  }
+  function billStopReturnCheck() {
+    const bucket = billState.returnTicket;
+    if (!bucket.running) return;
+    bucket.cancel = true;
+    const stop = billQ('return-stop');
+    if (stop) stop.disabled = true;
+    billSetStatus('return', '正在停止…');
+  }
+  function billClearReturn() {
+    const bucket = billState.returnTicket;
+    if (bucket.running) return;
+    bucket.files = [];
+    bucket.results = [];
+    bucket.result = null;
+    bucket.cancel = false;
+    bucket.text = '';
+    ['return-chain-input', 'return-ocr-json'].forEach(id => {
+      const input = billQ(id);
+      if (input) input.value = '';
+    });
+    billRenderReturnFiles();
+    billRenderReturnResult();
+    billSetReturnSummary();
+    billSetProgress('return', 0);
+    billSetStatus('return', '请选择票据文件');
+    billUpdateReturnControls();
+    billToast('已清空票据与背书记录', 'success');
+  }
+  function billReturnCompaniesFromInfo() {
+    const companies = [];
+    const results = billState.bills.acceptance.results.filter(r => r && !r.pending && r.ok);
+    results.forEach(result => {
+      (result.items || []).forEach(([key, value]) => {
+        if (BILL_ENDORSEMENT_CHAIN_KEYS.test(billText(key))) billPushEndorsementCompany(value, companies, true);
+      });
+    });
+    if (!companies.length) {
+      billOcrList(billActiveOcrText()).forEach(data => {
+        billExtractCompaniesFromOcrData(data).forEach(name => billPushEndorsementCompany(name, companies, true));
+      });
+    }
+    return billCollapseEndorsementChain(companies);
+  }
+  function billImportReturnFromInfo() {
+    const companies = billReturnCompaniesFromInfo();
+    if (!companies.length) {
+      billToast('信息识别结果中未找到背书相关字段，请手动补充', 'warn');
+      return;
+    }
+    billSetReturnText(companies.join('\n'));
+    billShowAcceptanceTab('return');
+    billToast(`已导入 ${companies.length} 个流转主体，点击「开始识别」完成检测`, 'success');
+  }
+  async function billExportReturnResult() {
+    const bucket = billState.returnTicket;
+    const result = bucket.result;
+    if (!result || !result.chain.length) { billToast('请先完成回头票识别', 'warn'); return; }
+    const sources = [];
+    bucket.results.filter(r => r.ok).forEach(r => {
+      (r.companies || []).forEach(name => {
+        const normalized = billNormalizeCompanyName(name);
+        if (normalized && !BILL_ENDORSEMENT_IGNORE.has(normalized)) sources.push(r.file_name);
+      });
+    });
+    billParseEndorsementChain(billReturnText()).forEach(() => sources.push('手动补充'));
+    const detailRows = result.chain.map((item, i) => {
+      const duplicate = result.duplicates.find(d => d.normalized === item.normalized);
+      return [sources[i] || '', item.position, item.name, duplicate ? '是' : '否', duplicate ? duplicate.positions.join('、') : ''];
+    });
+    const duplicateRows = result.duplicates.map(d => [d.name, d.positions.join('、'), d.positions.length]);
+    const fileRows = bucket.results.map(r => [
+      r.file_name,
+      r.pending ? '识别中' : (r.ok ? '成功' : '失败'),
+      (r.companies || []).length,
+      r.error || '',
+    ]);
+    const blob = await buildXlsxBlob([
+      billGridSheet('背书明细', ['来源文件', '序号', '公司/主体', '是否重复', '重复位置'], detailRows),
+      billGridSheet('重复公司', ['公司名称', '出现位置', '出现次数'], duplicateRows),
+      billGridSheet('文件识别', ['文件', '状态', '主体数', '错误原因'], fileRows),
+    ]);
+    triggerDownload(blob, '回头票识别结果.xlsx');
+    billToast(`已导出 ${detailRows.length} 条流转记录`, 'success');
   }
 
   /* ------------------------------------------------------------- 发票管理 */
@@ -531,7 +964,7 @@
     const running = inv.running;
     const busy = inv.running || inv.merging;
     const has = records.length > 0;
-    const cloudReady = billGlobalOcrAvailable();
+    const cloudReady = billGlobalOcrAvailable() || billCloudAllowed();
     const hasPendingLocal = records.some(r => ['待识别', '识别失败', '号码已提取'].includes(r.status));
     const hasPendingCloud = records.some(r => r.status !== '识别成功');
     const dis = (id, value) => { const el = billQ(id); if (el) el.disabled = value; };
@@ -792,8 +1225,11 @@
     const inv = billState.invoice;
     if (inv.running || inv.merging || !inv.records.length) return;
     const ocrList = billOcrList(billActiveOcrText());
-    if (cloud && !ocrList.length) {
-      billToast('已使用本机识别结果。', 'warn', 6000);
+    const useCloudApi = cloud && !ocrList.length && billCloudAllowed();
+    if (cloud && !ocrList.length && !useCloudApi) {
+      billToast(billState.recognizeMode === 'local'
+        ? '当前为「仅本地」模式，已使用本机识别结果。'
+        : '未配置云端密钥，已使用本机识别结果。', 'warn', 6000);
     }
     const pending = inv.records.map((r, i) => ({ r, i }))
       .filter(({ r }) => cloud ? r.status !== '识别成功' : ['待识别', '识别失败', '号码已提取'].includes(r.status));
@@ -823,6 +1259,7 @@
         // OCR 列表按「本次待识别文件」顺序对应；records 下标会因排序/过滤变化，
         // 用 i 取会错配，或让只覆盖部分文件的 OCR 结果全部落空。
         ocrData: cloud ? ocrList[cursor] : null,
+        cloudConfig: useCloudApi ? billState.config : null,
       });
       inv.records[i] = rec;
       processed++;
@@ -853,7 +1290,7 @@
     billApplyInvoiceSort(true);
     billSetStatus('invoice', stopped
       ? `已停止，已处理 ${success}/${pending.length}`
-      : `${cloud && ocrList.length ? '导入解析' : '本地解析'}完成：成功 ${success}/${pending.length}`);
+      : `${useCloudApi ? '云端识别' : (cloud && ocrList.length ? '导入解析' : '本地解析')}完成：成功 ${success}/${pending.length}`);
     if (!stopped) billToast(`解析完成：${success}/${pending.length} 张`, 'success', 4800);
   }
   function billStopInvoiceParse() {
@@ -1017,6 +1454,17 @@
     billView.querySelectorAll('.bill-nav-item').forEach(btn => {
       btn.addEventListener('click', () => billShowPage(btn.dataset.billPage));
     });
+    billView.querySelectorAll('[data-acceptance-tab]').forEach(btn => {
+      btn.addEventListener('click', () => billShowAcceptanceTab(btn.dataset.acceptanceTab));
+      btn.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const next = btn.dataset.acceptanceTab === 'info' ? 'return' : 'info';
+        billShowAcceptanceTab(next);
+        const target = billQ('acceptance-tab-' + next);
+        if (target) target.focus();
+      });
+    });
     // 系统设置已统一收敛到侧栏，顶部不再保留重复入口
     const topSettings = billQ('top-settings');
     if (topSettings) topSettings.addEventListener('click', () => billShowPage('settings'));
@@ -1030,6 +1478,7 @@
     });
     billQ('save-config').addEventListener('click', billSaveConfig);
     billQ('clear-config').addEventListener('click', billClearConfig);
+    billQ('recognize-mode').addEventListener('change', e => billSetRecognizeMode(e.target.value));
     billQ('toggle-secret').addEventListener('click', () => {
       const input = billQ('secret-key');
       const show = input.type === 'password';
@@ -1038,7 +1487,7 @@
       button.textContent = show ? '隐藏' : '显示';
       button.setAttribute('aria-pressed', String(show));
     });
-    ['ocr-json', 'bank-ocr-json', 'acceptance-ocr-json'].forEach(id => {
+    ['ocr-json', 'bank-ocr-json', 'acceptance-ocr-json', 'return-ocr-json'].forEach(id => {
       const input = billQ(id);
       if (!input) return;
       input.addEventListener('input', () => {
@@ -1046,6 +1495,46 @@
         billUpdateInvoiceControls();
       });
     });
+    const returnZone = billQ('return-dropzone');
+    const returnInput = billQ('return-file-input');
+    returnZone.addEventListener('click', () => { if (!billState.returnTicket.running) returnInput.click(); });
+    returnZone.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); returnZone.click(); }
+    });
+    returnInput.addEventListener('change', () => { billSetReturnFiles(returnInput.files); returnInput.value = ''; });
+    ['dragover', 'drop'].forEach(evt => returnZone.addEventListener(evt, e => {
+      e.preventDefault();
+      if (evt === 'drop' && e.dataTransfer) billSetReturnFiles(e.dataTransfer.files);
+    }));
+    billQ('return-file-list').addEventListener('click', e => {
+      const button = e.target.closest('[data-remove]');
+      if (!button || billState.returnTicket.running) return;
+      billState.returnTicket.files.splice(Number(button.dataset.remove), 1);
+      billState.returnTicket.results = [];
+      billState.returnTicket.result = null;
+      billRenderReturnFiles();
+      billRenderReturnResult();
+      billSetReturnSummary();
+      billSetProgress('return', 0);
+      billSetStatus('return', billState.returnTicket.files.length
+        ? `已选择 ${billState.returnTicket.files.length} 个文件` : '请选择票据文件');
+    });
+    const returnManual = billQ('return-chain-input');
+    returnManual.addEventListener('input', () => {
+      billState.returnTicket.text = returnManual.value;
+      billState.returnTicket.result = null;
+      billRenderReturnResult();
+      billSetReturnSummary();
+      billUpdateReturnControls();
+      billSetStatus('return', returnManual.value.trim()
+        ? '已补充背书链，点击「开始识别」重新检测' : '请选择票据文件');
+    });
+    billQ('return-check').addEventListener('click', billRunReturnCheck);
+    billQ('return-stop').addEventListener('click', billStopReturnCheck);
+    billQ('return-import').addEventListener('click', billImportReturnFromInfo);
+    billQ('return-example').addEventListener('click', () => billSetReturnText(BILL_RETURN_EXAMPLE));
+    billQ('return-export').addEventListener('click', billExportReturnResult);
+    billQ('return-clear').addEventListener('click', billClearReturn);
 
     for (const mode of ['bank_slip', 'acceptance']) {
       const prefix = billPrefixOf(mode);
@@ -2293,6 +2782,11 @@
       billRenderBillFiles('acceptance');
       billRenderBillResults('acceptance');
       billUpdateBillSummary('acceptance');
+      billShowAcceptanceTab(billState.acceptanceTab);
+      billRenderReturnFiles();
+      billRenderReturnResult();
+      billSetReturnSummary();
+      billUpdateReturnControls();
       billRenderTemplateFields();
       billRenderInvoiceTable();
       billUpdateInvoiceSummary();
@@ -2300,6 +2794,7 @@
       billOnSortModeChange();
       billUpdateNamePreview();
       billLoadConfig();
+      billLoadRecognizeMode();
       billUpdateOcrSourceHints();
       window.scrollTo(0, 0);
     },
@@ -2311,6 +2806,14 @@
       document.body.classList.remove('bill-app-active');
     },
     showPage: billShowPage,
+    showAcceptanceTab: billShowAcceptanceTab,
+    setReturnFiles: billSetReturnFiles,
+    setReturnText: billSetReturnText,
+    importReturnFromInfo: billImportReturnFromInfo,
+    checkReturnTicket: billRunReturnCheck,
+    stopReturnTicket: billStopReturnCheck,
+    exportReturnTicket: billExportReturnResult,
+    setRecognizeMode: billSetRecognizeMode,
     setBillFiles: billSetBillFiles,
     scanFiles: billSetInvoiceFiles,
     parseLocal: () => billStartInvoiceParse(false),

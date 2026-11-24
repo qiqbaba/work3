@@ -30,11 +30,13 @@
       billExtractFilenameNumber, billNormalizeNumber, billNormalizeDate,
       billParseCustomOrder, billCleanAmount, billCnAmountToFloat,
       billParsePdfInvoiceText, billParseBillResult, billApplyInvoiceResponse,
+      billParseEndorsementChain, billDetectEndorsementDuplicates, billExtractCompaniesFromOcrData,
       billSortRecords, billSortStats, billRenderNameTemplate, billBuildRenamePlan,
       billPreferredLength, billReadOrderSheets, billScanOrderCandidates,
       billReadOrderNumbers, billImportOrder, billRecordsToXlsx, billResultsToXlsx,
       billCacheClear, billCacheStats, billDecodeQrFromCanvas,
       billMergeRecordsToPdf, billRenamedZip, billApp, billCompareRun, billCompareAggregate,
+      billHmacSha256, billTc3Sign, billCloudRequest, billCloudOcrFile, billCloudError,
     };
   }
 })();
