@@ -22,7 +22,7 @@
       acceptance: { files: [], results: [], running: false, cancel: false, filter: 'all' },
     },
     acceptanceTab: 'info', // info | return
-    returnTicket: { files: [], results: [], running: false, cancel: false, text: '', result: null },
+    returnTicket: { files: [], results: [], analyses: [], running: false, cancel: false, text: '' },
     invoice: {
       folder: '', includeSub: false, files: [], sourceFiles: [], records: [], preview: [], previewError: '',
       running: false, merging: false, cancel: false, filterText: '', filterStatus: 'all',
@@ -503,7 +503,7 @@
     const list = Array.from(files || []).filter(f => BILL_SUPPORTED.test(f.name));
     bucket.files = list;
     bucket.results = [];
-    bucket.result = null;
+    bucket.analyses = [];
     bucket.cancel = false;
     billRenderReturnFiles();
     billRenderReturnResult();
@@ -530,8 +530,8 @@
     const zone = billQ('return-dropzone');
     if (check) check.disabled = bucket.running || !hasInput;
     if (stop) { stop.disabled = !bucket.running; stop.hidden = !bucket.running; }
-    if (exportBtn) exportBtn.disabled = bucket.running || !bucket.result;
-    if (clear) clear.disabled = bucket.running || (!hasInput && !bucket.result);
+    if (exportBtn) exportBtn.disabled = bucket.running || !bucket.analyses.length;
+    if (clear) clear.disabled = bucket.running || (!hasInput && !bucket.analyses.length);
     if (zone) {
       zone.classList.toggle('disabled', bucket.running);
       zone.setAttribute('aria-disabled', String(bucket.running));
@@ -548,19 +548,23 @@
     const bucket = billState.returnTicket;
     const finished = bucket.results.filter(r => r && !r.pending);
     const success = finished.filter(r => r.ok);
-    const result = bucket.result;
+    const analyses = bucket.analyses || [];
+    const totalEl = billQ('return-summary-total');
+    const total = analyses.reduce((sum, a) => sum + (a.total || 0), 0)
+      || success.reduce((s, r) => s + (r.companies || []).length, 0);
+    const duplicateCount = analyses.reduce((sum, a) => sum + (a.duplicates || []).length, 0);
+    const riskCount = analyses.filter(a => a.isReturnTicket).length;
     const files = billQ('return-summary-files');
-    const total = billQ('return-summary-total');
     const dup = billQ('return-summary-duplicates');
     const verdict = billQ('return-summary-verdict');
     if (files) files.textContent = `${success.length} / ${bucket.files.length || finished.length}`;
-    if (total) total.textContent = String(result ? result.total : success.reduce((s, r) => s + (r.companies || []).length, 0));
-    if (dup) dup.textContent = String(result ? result.duplicates.length : 0);
+    if (totalEl) totalEl.textContent = String(total);
+    if (dup) dup.textContent = String(duplicateCount);
     if (!verdict) return;
     verdict.classList.remove('risk', 'safe');
-    if (!result) { verdict.textContent = '待检测'; return; }
-    if (result.isReturnTicket) {
-      verdict.textContent = '疑似回头票';
+    if (!analyses.length) { verdict.textContent = '待检测'; return; }
+    if (riskCount) {
+      verdict.textContent = riskCount > 1 ? `${riskCount} 张疑似回头票` : '疑似回头票';
       verdict.classList.add('risk');
     } else {
       verdict.textContent = '未发现重复';
@@ -571,14 +575,19 @@
     const bucket = billState.returnTicket;
     const box = billQ('return-results');
     if (!box) return;
+    const analyses = bucket.analyses || [];
+    const duplicateCount = analyses.reduce((sum, a) => sum + (a.duplicates || []).length, 0);
     const count = billQ('return-results-count');
-    if (count) count.textContent = `${bucket.results.length} 个文件`
-      + (bucket.result ? ` · ${bucket.result.duplicates.length} 家重复公司` : '');
-    if (!bucket.results.length && !bucket.result) {
+    if (count) {
+      count.textContent = `${bucket.results.length} 个文件`
+        + (analyses.length > 1 ? ` · ${analyses.length} 张票据独立检测` : '')
+        + (duplicateCount ? ` · ${duplicateCount} 家重复公司` : '');
+    }
+    if (!bucket.results.length && !analyses.length) {
       box.innerHTML = '<div class="bill-empty-state"><strong>还没有识别结果</strong><span>选择票据文件后点击「开始识别」</span></div>';
       return;
     }
-    const fileCards = bucket.results.map(result => {
+    const issueCards = bucket.results.filter(r => r && (r.pending || !r.ok)).map(result => {
       const name = result.file_name || '未知文件';
       const icon = billFileExt(name);
       if (result.pending) {
@@ -587,69 +596,46 @@
           <span class="bill-status bill-status-running">识别中</span></div>
           <div class="bill-result-pending"><span class="bill-mini-spinner"></span>正在提取背书记录…</div></article>`;
       }
-      if (!result.ok) {
-        return `<article class="bill-result-card"><div class="bill-result-head"><div class="bill-file-icon error">${icon}</div>
-          <div class="bill-result-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
-          <span class="bill-status bill-status-failed">识别失败</span></div>
-          <div class="bill-result-error">${escapeHtml(result.error || '识别失败')}</div></article>`;
-      }
-      const preview = (result.companies || []).slice(0, 8).join(' → ') || '未提取到背书主体';
-      return `<article class="bill-result-card"><div class="bill-result-head"><div class="bill-file-icon">${icon}</div>
+      return `<article class="bill-result-card risk"><div class="bill-result-head"><div class="bill-file-icon error">${icon}</div>
         <div class="bill-result-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
-        <span class="bill-status bill-status-success">已提取 ${result.companies.length} 个主体</span></div>
-        <div class="bill-result-body"><div class="bill-duplicate-positions">${escapeHtml(preview)}</div></div></article>`;
+        <span class="bill-status bill-status-failed">识别失败</span></div>
+        <div class="bill-result-error">${escapeHtml(result.error || '识别失败')}</div></article>`;
     }).join('');
-    const result = bucket.result;
-    if (!result || !result.chain.length) {
-      box.innerHTML = fileCards;
-      return;
-    }
-    const duplicateMap = new Map();
-    result.duplicates.forEach(d => d.positions.forEach(pos => duplicateMap.set(pos, d)));
-    const chainHtml = result.chain.map(item => {
-      const duplicate = duplicateMap.has(item.position);
-      return `<span class="bill-chain-node${duplicate ? ' duplicate' : ''}" title="第 ${item.position} 手">${item.position}. ${escapeHtml(item.name)}</span>`;
-    }).join('<span class="bill-chain-arrow" aria-hidden="true">→</span>');
-    const duplicateCards = result.duplicates.map((d, i) => `
-      <article class="bill-result-card risk">
+    const analysisCards = analyses.map((analysis, i) => {
+      const duplicateMap = new Map();
+      (analysis.duplicates || []).forEach(d => d.positions.forEach(pos => duplicateMap.set(pos, d)));
+      const chainHtml = (analysis.chain || []).map(item => {
+        const duplicate = duplicateMap.has(item.position);
+        return `<span class="bill-chain-node${duplicate ? ' duplicate' : ''}" title="第 ${item.position} 手">${item.position}. ${escapeHtml(item.name)}</span>`;
+      }).join('<span class="bill-chain-arrow" aria-hidden="true">→</span>');
+      const duplicateText = (analysis.duplicates || []).map(d =>
+        `${escapeHtml(d.name)}（第 ${d.positions.join('、')} 手，共 ${d.positions.length} 次）`).join('；');
+      const bodyText = duplicateText
+        ? `重复主体：${duplicateText}`
+        : `共 ${analysis.total} 个流转主体，均为首次出现。`;
+      const source = analysis.source || `票据 ${i + 1}`;
+      const icon = source === '手动补充' ? '手' : billFileExt(source);
+      return `<article class="bill-result-card${analysis.isReturnTicket ? ' risk' : ''}">
         <div class="bill-result-head">
-          <div class="bill-file-icon error">${i + 1}</div>
-          <div class="bill-result-name" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</div>
-          <span class="bill-status bill-status-failed">重复主体</span>
+          <div class="bill-file-icon">${icon}</div>
+          <div class="bill-result-name" title="${escapeHtml(source)}">票据 ${i + 1}：${escapeHtml(source)}</div>
+          <span class="bill-status ${analysis.isReturnTicket ? 'bill-status-failed' : 'bill-status-success'}">${analysis.isReturnTicket ? '疑似回头票' : '正常'}</span>
         </div>
         <div class="bill-result-body">
-          <div class="bill-duplicate-positions">出现位置：第 <strong>${d.positions.join('、')}</strong> 手；共 ${d.positions.length} 次</div>
-        </div>
-      </article>`).join('');
-    const normalCard = `
-      <article class="bill-result-card">
-        <div class="bill-result-head">
-          <div class="bill-file-icon">OK</div>
-          <div class="bill-result-name">未发现重复公司</div>
-          <span class="bill-status bill-status-success">正常</span>
-        </div>
-        <div class="bill-result-body">
-          <div class="bill-duplicate-positions">共 ${result.total} 个流转主体，均为首次出现。</div>
+          <div class="bill-chain">${chainHtml}</div>
+          <div class="bill-duplicate-positions">${bodyText}</div>
         </div>
       </article>`;
-    const aggregate = `
-      <article class="bill-result-card">
-        <div class="bill-result-head">
-          <div class="bill-file-icon">链</div>
-          <div class="bill-result-name">汇总背书流转顺序</div>
-          <span class="bill-status ${result.isReturnTicket ? 'bill-status-failed' : 'bill-status-success'}">${result.isReturnTicket ? '疑似回头票' : '正常'}</span>
-        </div>
-        <div class="bill-result-body"><div class="bill-chain">${chainHtml}</div></div>
-      </article>
-      ${result.duplicates.length ? duplicateCards : normalCard}`;
-    box.innerHTML = aggregate + fileCards;
+    }).join('');
+    box.innerHTML = analysisCards + issueCards
+      || '<div class="bill-empty-state"><strong>还没有识别结果</strong><span>请选择票据文件并点击「开始识别」</span></div>';
   }
   function billSetReturnText(text) {
     const input = billQ('return-chain-input');
     if (!input) return;
     input.value = billText(text || '');
     billState.returnTicket.text = input.value;
-    billState.returnTicket.result = null;
+    billState.returnTicket.analyses = [];
     billRenderReturnResult();
     billSetReturnSummary();
     billUpdateReturnControls();
@@ -668,7 +654,7 @@
     const ocrList = billOcrList(billActiveOcrText());
     bucket.running = true;
     bucket.cancel = false;
-    bucket.result = null;
+    bucket.analyses = [];
     bucket.results = bucket.files.map(file => ({ pending: true, ok: false, file_name: file.name, companies: [], error: '' }));
     billRenderReturnFiles();
     billRenderReturnResult();
@@ -722,18 +708,25 @@
         ? { ...result, pending: false, ok: false, error: '任务已停止，此文件尚未识别' }
         : result);
     }
-    const allCompanies = bucket.results.filter(r => r.ok)
-      .reduce((arr, r) => arr.concat(r.companies || []), [])
-      .concat(manualCompanies);
-    if (allCompanies.length) {
-      bucket.result = billDetectEndorsementDuplicates(allCompanies);
+    const analyses = bucket.results.filter(r => r.ok).map(r => ({
+      source: r.file_name || '未知文件',
+      ...billDetectEndorsementDuplicates(r.companies || []),
+    }));
+    if (manualCompanies.length) {
+      analyses.push({ source: '手动补充', ...billDetectEndorsementDuplicates(manualCompanies) });
+    }
+    bucket.analyses = analyses;
+    const riskCount = analyses.filter(a => a.isReturnTicket).length;
+    const duplicateCount = analyses.reduce((sum, a) => sum + a.duplicates.length, 0);
+    if (analyses.length) {
+      const riskText = riskCount ? `${riskCount} 张疑似回头票` : '未发现重复';
       const text = stopped
-        ? `已停止，完成 ${bucket.results.filter(r => r.ok).length}/${bucket.files.length}；发现 ${bucket.result.duplicates.length} 家重复公司`
-        : `识别完成：${bucket.result.total} 个主体，发现 ${bucket.result.duplicates.length} 家重复公司`;
+        ? `已停止，完成 ${bucket.results.filter(r => r.ok).length}/${bucket.files.length}；${riskText}`
+        : `识别完成：${analyses.length} 张票据，${riskText}`;
       billSetStatus('return', text);
-      billToast(bucket.result.isReturnTicket
-        ? `发现 ${bucket.result.duplicates.length} 家重复公司，疑似回头票`
-        : '未发现重复公司', bucket.result.isReturnTicket ? 'warn' : 'success');
+      billToast(riskCount
+        ? `${riskCount} 张票据发现 ${duplicateCount} 家重复公司，疑似回头票`
+        : '未发现重复公司', riskCount ? 'warn' : 'success');
     } else {
       billSetStatus('return', stopped ? '已停止，未获得可检测的背书记录' : '未识别到背书记录，可在高级选项中手动补充');
       billToast('未识别到背书记录', 'warn');
@@ -763,7 +756,7 @@
     if (bucket.running) return;
     bucket.files = [];
     bucket.results = [];
-    bucket.result = null;
+    bucket.analyses = [];
     bucket.cancel = false;
     bucket.text = '';
     ['return-chain-input', 'return-ocr-json'].forEach(id => {
@@ -779,47 +772,58 @@
     billToast('已清空票据与背书记录', 'success');
   }
   function billReturnCompaniesFromInfo() {
-    const companies = [];
+    const chains = [];
     const results = billState.bills.acceptance.results.filter(r => r && !r.pending && r.ok);
     results.forEach(result => {
+      const companies = [];
       (result.items || []).forEach(([key, value]) => {
         if (BILL_ENDORSEMENT_CHAIN_KEYS.test(billText(key))) billPushEndorsementCompany(value, companies, true);
       });
+      if (companies.length) {
+        chains.push({ source: result.file_name || '信息识别', companies: billCollapseEndorsementChain(companies) });
+      }
     });
-    if (!companies.length) {
-      billOcrList(billActiveOcrText()).forEach(data => {
-        billExtractCompaniesFromOcrData(data).forEach(name => billPushEndorsementCompany(name, companies, true));
+    if (!chains.length) {
+      billOcrList(billActiveOcrText()).forEach((data, i) => {
+        const companies = billExtractCompaniesFromOcrData(data);
+        if (companies.length) chains.push({ source: `识别结果 ${i + 1}`, companies });
       });
     }
-    return billCollapseEndorsementChain(companies);
+    return chains;
   }
   function billImportReturnFromInfo() {
-    const companies = billReturnCompaniesFromInfo();
-    if (!companies.length) {
+    const chains = billReturnCompaniesFromInfo();
+    if (!chains.length) {
       billToast('信息识别结果中未找到背书相关字段，请手动补充', 'warn');
       return;
     }
-    billSetReturnText(companies.join('\n'));
+    if (chains.length > 1) {
+      billToast('信息识别包含多张票据，请逐张导入后再检测，避免将不同汇票合并分析', 'warn', 6000);
+      return;
+    }
+    billSetReturnText(chains[0].companies.join('\n'));
     billShowAcceptanceTab('return');
-    billToast(`已导入 ${companies.length} 个流转主体，点击「开始识别」完成检测`, 'success');
+    billToast(`已导入 ${chains[0].companies.length} 个流转主体，点击「开始识别」完成检测`, 'success');
   }
   async function billExportReturnResult() {
     const bucket = billState.returnTicket;
-    const result = bucket.result;
-    if (!result || !result.chain.length) { billToast('请先完成回头票识别', 'warn'); return; }
-    const sources = [];
-    bucket.results.filter(r => r.ok).forEach(r => {
-      (r.companies || []).forEach(name => {
-        const normalized = billNormalizeCompanyName(name);
-        if (normalized && !BILL_ENDORSEMENT_IGNORE.has(normalized)) sources.push(r.file_name);
+    const analyses = bucket.analyses || [];
+    if (!analyses.length || !analyses.some(a => (a.chain || []).length)) {
+      billToast('请先完成回头票识别', 'warn');
+      return;
+    }
+    const detailRows = [];
+    const duplicateRows = [];
+    analyses.forEach(analysis => {
+      (analysis.chain || []).forEach(item => {
+        const duplicate = (analysis.duplicates || []).find(d => d.normalized === item.normalized);
+        detailRows.push([analysis.source, item.position, item.name,
+          duplicate ? '是' : '否', duplicate ? duplicate.positions.join('、') : '']);
+      });
+      (analysis.duplicates || []).forEach(d => {
+        duplicateRows.push([analysis.source, d.name, d.positions.join('、'), d.positions.length]);
       });
     });
-    billParseEndorsementChain(billReturnText()).forEach(() => sources.push('手动补充'));
-    const detailRows = result.chain.map((item, i) => {
-      const duplicate = result.duplicates.find(d => d.normalized === item.normalized);
-      return [sources[i] || '', item.position, item.name, duplicate ? '是' : '否', duplicate ? duplicate.positions.join('、') : ''];
-    });
-    const duplicateRows = result.duplicates.map(d => [d.name, d.positions.join('、'), d.positions.length]);
     const fileRows = bucket.results.map(r => [
       r.file_name,
       r.pending ? '识别中' : (r.ok ? '成功' : '失败'),
@@ -827,8 +831,8 @@
       r.error || '',
     ]);
     const blob = await buildXlsxBlob([
-      billGridSheet('背书明细', ['来源文件', '序号', '公司/主体', '是否重复', '重复位置'], detailRows),
-      billGridSheet('重复公司', ['公司名称', '出现位置', '出现次数'], duplicateRows),
+      billGridSheet('背书明细', ['来源票据', '序号', '公司/主体', '是否重复', '重复位置'], detailRows),
+      billGridSheet('重复公司', ['来源票据', '公司名称', '出现位置', '出现次数'], duplicateRows),
       billGridSheet('文件识别', ['文件', '状态', '主体数', '错误原因'], fileRows),
     ]);
     triggerDownload(blob, '回头票识别结果.xlsx');
@@ -1511,7 +1515,7 @@
       if (!button || billState.returnTicket.running) return;
       billState.returnTicket.files.splice(Number(button.dataset.remove), 1);
       billState.returnTicket.results = [];
-      billState.returnTicket.result = null;
+      billState.returnTicket.analyses = [];
       billRenderReturnFiles();
       billRenderReturnResult();
       billSetReturnSummary();
@@ -1522,7 +1526,7 @@
     const returnManual = billQ('return-chain-input');
     returnManual.addEventListener('input', () => {
       billState.returnTicket.text = returnManual.value;
-      billState.returnTicket.result = null;
+      billState.returnTicket.analyses = [];
       billRenderReturnResult();
       billSetReturnSummary();
       billUpdateReturnControls();

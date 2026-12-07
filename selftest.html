@@ -382,7 +382,7 @@
                 <div class="bill-panel-heading">
                   <div>
                     <h2>选择并识别票据</h2>
-                    <p>逐张识别票面背书 / 转让记录，自动汇总成流转链并检测重复公司。</p>
+                    <p>逐张识别票面背书 / 转让记录，按票据独立检测重复公司，不跨文件合并。</p>
                   </div>
                 </div>
                 <div class="bill-dropzone" id="bill-return-dropzone" role="button" tabindex="0">
@@ -399,7 +399,7 @@
                     <textarea id="bill-return-ocr-json" class="bill-input bill-textarea" rows="3" placeholder='粘贴识别结果 JSON 数组'></textarea>
                   </label>
                   <label class="bill-field">
-                    <span>手动补充背书链（识别失败时使用）</span>
+                    <span>手动补充背书链（识别失败时使用，作为独立票据检测）</span>
                     <textarea id="bill-return-chain-input" class="bill-input bill-textarea" rows="4" placeholder="每行一家公司，或使用 背书人 → 被背书人"></textarea>
                   </label>
                   <div class="bill-inline-actions">
