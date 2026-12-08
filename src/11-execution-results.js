@@ -35,7 +35,6 @@
     wsResultsCount.textContent = '0';
     if (wsResultsMeta) wsResultsMeta.textContent = '';
     wsZipBtn.disabled = true;
-    if (wsViewResultsBtn) wsViewResultsBtn.hidden = true;
     wsProgress.hidden = true;
     wsProgress.classList.remove('is-success', 'is-error', 'is-empty');
     if (wsProgressBar) wsProgressBar.setAttribute('aria-valuenow', '0');
@@ -127,7 +126,6 @@
       wsResultsGrid.appendChild(card);
     });
     wsZipBtn.disabled = state.results.length < 2;
-    if (wsViewResultsBtn) wsViewResultsBtn.hidden = state.results.length === 0;
   }
 
   const wsCancelBtn = $('wsCancelBtn');
@@ -160,13 +158,6 @@
     }
   }
   if (wsCancelBtn) wsCancelBtn.addEventListener('click', cancelCurrentTask);
-  if (wsViewResultsBtn) {
-    wsViewResultsBtn.addEventListener('click', () => {
-      if (wsResultsSection.hidden) return;
-      wsResultsSection.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'start' });
-      focusView(wsResultsSection);
-    });
-  }
 
   wsRunBtn.addEventListener('click', async () => {
     if (state.busy || !state.tool) return;

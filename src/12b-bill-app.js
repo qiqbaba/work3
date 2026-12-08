@@ -580,7 +580,6 @@
     const count = billQ('return-results-count');
     if (count) {
       count.textContent = `${bucket.results.length} 个文件`
-        + (analyses.length > 1 ? ` · ${analyses.length} 张票据独立检测` : '')
         + (duplicateCount ? ` · ${duplicateCount} 家重复公司` : '');
     }
     if (!bucket.results.length && !analyses.length) {

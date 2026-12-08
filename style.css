@@ -2736,13 +2736,22 @@ body.is-task-busy .cat-chip {
 }
 
 /* ============ 票据工作台（铺满顶栏以下整个页面） ============ */
-body.bill-app-active .main-content { padding: 0; }
-body.bill-app-active .main-content > .container { max-width: none; padding: 0; }
+/* 工作台按视口高度铺满，文档自身不滚动，滚动只发生在 .bill-content 内。
+   一旦正文把 .bill-app 撑高、改由文档滚动，.bill-content 就成了「不能滚动的
+   滚动容器」，它的 overscroll-behavior: contain 会把滚轮 / 触控板手势全部吞掉
+   （Chrome 144+ 起对不可滚动的滚动容器同样生效），表现为鼠标下滑完全无效。 */
+body.bill-app-active { height: 100vh; height: 100dvh; overflow: hidden; }
+body.bill-app-active .main-content { display: flex; flex-direction: column; min-height: 0; padding: 0; }
+body.bill-app-active .main-content > .container {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  max-width: none; padding: 0;
+}
 .bill-app[hidden], .bill-app [hidden] { display: none !important; }
 .bill-app {
-  /* 无独立外壳、无外围留白：横向铺满，纵向至少填满顶栏以下的视口 */
+  /* 无独立外壳、无外围留白：横向铺满，纵向填满顶栏以下的视口 */
   display: flex;
-  min-height: calc(100dvh - var(--header-h));
+  flex: 1 1 auto;
+  min-height: 0;
   color: var(--text-primary);
   font-family: inherit; font-size: var(--fs-base); line-height: 1.6; letter-spacing: inherit;
 }
@@ -2751,6 +2760,8 @@ body.bill-app-active .main-content > .container { max-width: none; padding: 0; }
   width: 240px; flex: 0 0 240px; display: flex; flex-direction: column;
   padding: 24px 16px; background: var(--bill-side-bg); color: var(--bill-side-text);
   border-right: 1px solid var(--bill-side-border);
+  /* 视口很矮时侧栏自己滚动，避免底部入口被裁掉 */
+  min-height: 0; overflow-y: auto;
 }
 .bill-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 24px; }
 .bill-brand-mark {
@@ -2870,7 +2881,7 @@ body.bill-app-active .main-content > .container { max-width: none; padding: 0; }
 .bill-status-text { display: block; font-size: var(--fs-xs); color: var(--text-secondary); margin: 10px 0 6px; }
 /* 空闲时不渲染空进度条，避免看起来像坏掉的控件 */
 .bill-progress {
-  display: none; height: 6px; border-radius: var(--radius-full); background: var(--bg-subtle); overflow: hidden;
+  display: none; height: 6px; margin-top: 14px; border-radius: var(--radius-full); background: var(--bg-subtle); overflow: hidden;
 }
 .bill-progress.has-progress { display: block; }
 .bill-progress > div { height: 100%; width: 0; border-radius: var(--radius-full); background: var(--primary); transition: width var(--transition-normal); }
@@ -3306,8 +3317,11 @@ body.bill-app-active .main-content > .container { max-width: none; padding: 0; }
 }
 
 .bill-return-summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 按内容自适应宽度并两端对齐：检测结论（如「3 张疑似回头票」）不再被固定
+     四等分列裁成省略号；空间不足时自动折行，而不是截断文字 */
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   gap: 10px;
   margin-top: 18px;
   padding-top: 16px;
@@ -3325,8 +3339,6 @@ body.bill-app-active .main-content > .container { max-width: none; padding: 0; }
   font-size: 16px;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

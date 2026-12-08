@@ -53,7 +53,6 @@
   const wsProgressText = $('wsProgressText');
   const wsProgressPct = $('wsProgressPct');
   const wsProgressFill = $('wsProgressFill');
-  const wsViewResultsBtn = $('wsViewResultsBtn');
   const wsResultsSection = $('wsResultsSection');
   const wsResultsCount = $('wsResultsCount');
   const wsResultsMeta = $('wsResultsMeta');

@@ -8701,7 +8701,6 @@ ${rows}</body></html>`;
   const wsProgressText = $('wsProgressText');
   const wsProgressPct = $('wsProgressPct');
   const wsProgressFill = $('wsProgressFill');
-  const wsViewResultsBtn = $('wsViewResultsBtn');
   const wsResultsSection = $('wsResultsSection');
   const wsResultsCount = $('wsResultsCount');
   const wsResultsMeta = $('wsResultsMeta');
@@ -10022,7 +10021,6 @@ ${rows}</body></html>`;
     wsResultsCount.textContent = '0';
     if (wsResultsMeta) wsResultsMeta.textContent = '';
     wsZipBtn.disabled = true;
-    if (wsViewResultsBtn) wsViewResultsBtn.hidden = true;
     wsProgress.hidden = true;
     wsProgress.classList.remove('is-success', 'is-error', 'is-empty');
     if (wsProgressBar) wsProgressBar.setAttribute('aria-valuenow', '0');
@@ -10114,7 +10112,6 @@ ${rows}</body></html>`;
       wsResultsGrid.appendChild(card);
     });
     wsZipBtn.disabled = state.results.length < 2;
-    if (wsViewResultsBtn) wsViewResultsBtn.hidden = state.results.length === 0;
   }
 
   const wsCancelBtn = $('wsCancelBtn');
@@ -10147,13 +10144,6 @@ ${rows}</body></html>`;
     }
   }
   if (wsCancelBtn) wsCancelBtn.addEventListener('click', cancelCurrentTask);
-  if (wsViewResultsBtn) {
-    wsViewResultsBtn.addEventListener('click', () => {
-      if (wsResultsSection.hidden) return;
-      wsResultsSection.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'start' });
-      focusView(wsResultsSection);
-    });
-  }
 
   wsRunBtn.addEventListener('click', async () => {
     if (state.busy || !state.tool) return;
@@ -11462,7 +11452,6 @@ ${rows}</body></html>`;
     const count = billQ('return-results-count');
     if (count) {
       count.textContent = `${bucket.results.length} 个文件`
-        + (analyses.length > 1 ? ` · ${analyses.length} 张票据独立检测` : '')
         + (duplicateCount ? ` · ${duplicateCount} 家重复公司` : '');
     }
     if (!bucket.results.length && !analyses.length) {
