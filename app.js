@@ -7,7 +7,7 @@
 
   /* 旧版以 pdf2png.* 存储置顶、票据配置等数据；改名后一次性迁移，旧键保留以兼容回退。 */
   (function migrateLegacyKeys() {
-    var names = ['pinned', 'recent', 'fileViewMode', 'billConfig', 'billCache.v1', 'installPrompt'];
+    var names = ['pinned', 'recent', 'fileViewMode', 'billConfig', 'billCache.v1'];
     try {
       names.forEach(function (name) {
         var oldKey = 'pdf2png.' + name;
@@ -3363,11 +3363,11 @@
     receipt: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"></path><line x1="9" y1="8" x2="15" y2="8"></line><line x1="9" y1="12" x2="15" y2="12"></line><line x1="9" y1="16" x2="13" y2="16"></line>',
   };
 
-  const CAT_NAMES = { pdf: 'PDF 处理', img: '图片工具', bill: '票据识别' };
+  const CAT_NAMES = { pdf: 'PDF 处理', img: '图片工具', bill: '票据' };
 
   /* ============================================================
      5.1 票据 / 发票业务核心
-     复刻 PyWork2（票据识别工具）的本地解析、二维码、排序、命名、
+     复刻 PyWork2（票据工具）的本地解析、二维码、排序、命名、
      序时簿导入与 Excel 导出能力。全部在浏览器内完成，不上传文件。
      ============================================================ */
   const BILL_SORT_MODES = [
@@ -8470,7 +8470,7 @@ ${rows}</body></html>`;
     renderQuickSections();
   });
 
-  // 票据识别不是工具分类：导航项点击后直接进入独立工作台，不渲染卡片
+  // 票据不是工具分类：导航项点击后直接进入工作台，不渲染卡片
   const CAT_ORDER = ['pdf', 'img'];
 
   function highlightMatch(value) {
@@ -8812,7 +8812,7 @@ ${rows}</body></html>`;
       guardBusyAction();
       return false;
     }
-    // 从票据识别工作台返回时关闭全屏应用视图和可能打开的弹窗。
+    // 从票据面板返回时关闭工作台视图和可能打开的弹窗。
     if (document.body.classList.contains('bill-app-active')) {
       window.dispatchEvent(new CustomEvent('billapp:close'));
       const billView = $('billAppView');
@@ -8839,7 +8839,7 @@ ${rows}</body></html>`;
     return true;
   }
 
-  /* 票据识别：没有工具卡片，导航或首页入口点击后直接进入全屏工作台 */
+  /* 票据：作为工具箱页面内容直接打开，导航与首页入口共用同一路由 */
   function openBillWorkbench(options) {
     if (state.busy && !(options && options.fromRoute)) {
       guardBusyAction();
@@ -8859,7 +8859,7 @@ ${rows}</body></html>`;
     window.dispatchEvent(new CustomEvent('billapp:open', { detail: { page } }));
     if (typeof billShowPage === 'function') billShowPage(page, { fromRoute: true });
     syncRoute('#/bill/' + page);
-    focusView($('bill-page-title'));
+    focusView(document.querySelector('.bill-nav-item'));
     return true;
   }
 
@@ -8875,7 +8875,7 @@ ${rows}</body></html>`;
       if (!openTool(decodeURIComponent(toolMatch[1]), { fromRoute: true })) syncRoute('#/home', true);
       return;
     }
-    const billMatch = hash.match(/^#\/bill\/(bank|acceptance|invoice|settings)/);
+    const billMatch = hash.match(/^#\/bill\/(bank|acceptance|invoice|compare|settings)/);
     if (billMatch) {
       openBillWorkbench({ fromRoute: true, page: billMatch[1] });
       return;
@@ -10468,7 +10468,7 @@ ${rows}</body></html>`;
   });
 
   /* ============================================================
-     12.1 票据识别工作台
+     12.1 票据工作台
      按 PyWork2 的银行回单 / 承兑汇票 / 发票管理 / 系统设置四页 UI 迁移。
      所有识别、排序、命名、导出都在浏览器内调用 05b 分区的本地算法完成。
      ============================================================ */
@@ -10476,6 +10476,7 @@ ${rows}</body></html>`;
     bank: { title: '银行回单识别', subtitle: '批量识别，自动汇总金额' },
     acceptance: { title: '承兑汇票识别', subtitle: '批量识别，提取票面信息' },
     invoice: { title: '发票识别与管理', subtitle: '批量排序、重命名与合并' },
+    compare: { title: '三方对比', subtitle: '税务局 / K3 / HBS 发票信息核对' },
     settings: { title: '系统设置', subtitle: '识别与界面设置' },
   };
   const BILL_SUPPORTED = /\.(pdf|ofd|png|jpg|jpeg|bmp|gif|webp|tif|tiff)$/i;
@@ -10494,6 +10495,7 @@ ${rows}</body></html>`;
       order: { file: null, file_name: '', sheets: [], candidates: [], selected: null },
       sortNotice: { missing: [], unmatched: [], failed: [], matched: 0, total: 0 },
     },
+    compare: { tax: null, k3: null, hbs: null, diffs: [], rows: [], filter: 'all', sort: { key: '', dir: '' }, running: false, summary: '' },
   };
   let billConfirmResolver = null;
   let billModalReturnFocus = null;
@@ -10505,6 +10507,7 @@ ${rows}</body></html>`;
       || billState.bills.acceptance.running
       || billState.invoice.running
       || billState.invoice.merging
+      || billState.compare.running
     );
   }
   let billSortTimer = 0;
@@ -10609,9 +10612,10 @@ ${rows}</body></html>`;
     billView.querySelectorAll('.bill-page').forEach(section => {
       section.classList.toggle('active', section.id === 'bill-page-' + page);
     });
+    billView.classList.toggle('bill-compare-active', page === 'compare');
     billQ('page-title').textContent = BILL_PAGES[page].title;
     billQ('page-subtitle').textContent = BILL_PAGES[page].subtitle;
-    document.title = `${BILL_PAGES[page].title} · 票据识别`;
+    document.title = `${BILL_PAGES[page].title} · 票据`;
     billUpdateOcrSourceHints();
     billResetContentScroll();
     if (document.body.classList.contains('bill-app-active') && !(options && options.fromRoute)) {
@@ -11439,7 +11443,8 @@ ${rows}</body></html>`;
 
   /* ----------------------------------------------------------------- 弹窗 */
   function billSetModalBackgroundInert(active) {
-    const nodes = [document.querySelector('.bill-sidebar'), document.querySelector('.bill-main')].filter(Boolean);
+    // 票据页面已并入工具箱，弹窗打开时顶栏也要一并 inert，避免焦点跑到背景。
+    const nodes = [document.querySelector('.app-header'), document.querySelector('.bill-sidebar'), document.querySelector('.bill-main')].filter(Boolean);
     nodes.forEach(node => { node.inert = !!active; });
   }
 
@@ -11677,6 +11682,67 @@ ${rows}</body></html>`;
       chips.querySelectorAll('.dragging, .drag-over').forEach(x => x.classList.remove('dragging', 'drag-over'));
       setTimeout(() => { billTemplateDragActive = false; }, 0);
     });
+    ['tax', 'k3', 'hbs'].forEach(kind => {
+      const input = billQ('compare-' + kind);
+      if (!input) return;
+      const zone = input.closest('.bill-compare-upload') || input;
+      input.addEventListener('change', e => {
+        if (billState.compare.running) { e.target.value = ''; return; }
+        if (!billCompareSetFile(kind, e.target.files && e.target.files[0])) e.target.value = '';
+      });
+      ['dragenter', 'dragover'].forEach(type => zone.addEventListener(type, e => {
+        e.preventDefault();
+        if (billState.compare.running) return;
+        zone.classList.add('is-dragover');
+      }));
+      ['dragleave', 'dragend'].forEach(type => zone.addEventListener(type, e => {
+        if (e.relatedTarget && zone.contains(e.relatedTarget)) return;
+        zone.classList.remove('is-dragover');
+      }));
+      zone.addEventListener('drop', e => {
+        e.preventDefault();
+        zone.classList.remove('is-dragover');
+        if (billState.compare.running) return;
+        const files = e.dataTransfer && e.dataTransfer.files;
+        const file = files && files[0];
+        if (!file) return;
+        try { input.files = files; } catch (err) { /* 某些环境不允许程序化赋值 FileList */ }
+        if (!billCompareSetFile(kind, file)) input.value = '';
+      });
+      // 移除按钮在 <label> 内，必须拦住默认行为，否则会顺带弹出选择文件对话框
+      const remove = billQ('compare-' + kind + '-remove');
+      if (remove) remove.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (billState.compare.running) return;
+        input.value = '';
+        billCompareSetFile(kind, null);
+      });
+    });
+    billQ('compare-run').addEventListener('click', billCompareRun);
+    billQ('compare-clear').addEventListener('click', billCompareClear);
+    const compareExport = billQ('compare-export');
+    if (compareExport) compareExport.addEventListener('click', billCompareExport);
+    const compareFilter = billQ('compare-filter');
+    if (compareFilter) compareFilter.addEventListener('change', e => {
+      billState.compare.filter = e.target.value || 'all';
+      billCompareRender(billState.compare.rows, billState.compare.summary);
+    });
+    const compareTable = document.getElementById('bill-compare-table');
+    if (compareTable && compareTable.tHead) {
+      compareTable.tHead.addEventListener('click', e => {
+        const th = e.target.closest('th[data-sort-key]');
+        if (th) billCompareToggleSort(th.dataset.sortKey);
+      });
+      compareTable.tHead.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+        const th = e.target.closest('th[data-sort-key]');
+        if (!th) return;
+        e.preventDefault();
+        billCompareToggleSort(th.dataset.sortKey);
+      });
+    }
+
     billQ('confirm-ok').addEventListener('click', () => billResolveConfirm(true));
     billQ('confirm-cancel').addEventListener('click', () => billResolveConfirm(false));
     billView.querySelectorAll('[data-bill-confirm-close]').forEach(el => el.addEventListener('click', () => billResolveConfirm(false)));
@@ -11695,6 +11761,964 @@ ${rows}</body></html>`;
       if (!confirm.hidden) billResolveConfirm(false);
       if (!detail.hidden) billCloseDetail();
     });
+  }
+
+  /* -------------------------------------------------------- 三方对比 */
+  // index 只是「认不出表头」时的兜底索引；正常按表头名定位，避免列顺序变动把金额/税额取反。
+  // K3 序时簿没有「不含税金额」列（「未钩稽金额」会随核销变化），amount 改为按 价税合计 - 税额 派生。
+  const BILL_COMPARE_COLS = {
+    tax: { sheet: '发票基础信息', index: { number: 3, amount: 9, tax: 10, discount: -1, buyer: 7, date: 8, total: 11 } },
+    k3: { sheet: '', index: { number: 0, tax: 24, discount: 27, total: 15 } },
+    hbs: { sheet: '', index: { number: 5, amount: 18, tax: 19, discount: 17 } },
+  };
+  const BILL_COMPARE_SIDES = { tax: '税务局', k3: 'K3', hbs: 'HBS' };
+  const BILL_COMPARE_SUPPORTED = /\.(xlsx|xlsm|xls|csv)$/i;
+  const BILL_COMPARE_TOL = { quantity: 0.0001, price: 0.0001, rate: 0.0001, amount: 0.01, tax: 0.01, total: 0.01, discount: 0.01 };
+  // 别名覆盖各地电子税务局 / K3 / HBS 的常见写法；「金额」这类宽泛词靠 BILL_COMPARE_FIELD_ORDER 让价税合计先占位
+  const BILL_COMPARE_FIELDS = {
+    number: { label: '发票号码', aliases: ['发票号码', '数电票号码', '数电发票号码', '全电发票号码', '电子发票号码', '数电票号', '发票号', '票号', '发票编号', '发票代码及号码'] },
+    amount: { label: '不含税金额', aliases: ['不含税金额', '不含税价', '金额不含税', '不含税销售额', '销售额', '货款金额', '不含税', '金额'] },
+    tax: { label: '税额', aliases: ['税额', '税额合计', '增值税额', '税金'] },
+    total: { label: '价税合计', aliases: ['价税合计', '价税合计金额', '价税总额', '含税金额', '合计金额', '含税价合计'] },
+    discount: { label: '折扣额', aliases: ['折扣金额', '折扣额', '折扣'] },
+    buyer: { label: '购买方名称', aliases: ['购买方名称', '购方名称', '购买方', '受票方名称'] },
+    date: { label: '开票日期', aliases: ['开票日期', '开具日期', '日期'] },
+    quantity: { label: '数量', aliases: ['数量', '开票数量'] },
+    price: { label: '单价', aliases: ['单价', '不含税单价'] },
+    rate: { label: '税率', aliases: ['税率', '征收率'] },
+  };
+  // 定位顺序：价税合计先占位，避免「合计金额」被当成不含税「金额」
+  const BILL_COMPARE_FIELD_ORDER = ['number', 'total', 'amount', 'tax', 'discount', 'buyer', 'date', 'quantity', 'price', 'rate'];
+  // 参与数值比对的字段；数量/单价/税率只在该发票恰好一行明细时比对，避免多行明细误报
+  const BILL_COMPARE_NUM_FIELDS = [
+    { key: 'amount', digits: 2 },
+    { key: 'tax', digits: 2 },
+    { key: 'total', digits: 2 },
+    { key: 'quantity', digits: 4 },
+    { key: 'price', digits: 4 },
+    { key: 'rate', digits: 4 },
+  ];
+  const BILL_COMPARE_NOTE_KEYS = ['missing', 'extra', 'amount', 'tax', 'total', 'discount', 'quantity', 'price', 'rate'];
+  // 「问题」列用的短标签，避免在窄列里堆长文本
+  const BILL_COMPARE_SHORT_LABELS = {
+    amount: '金额', tax: '税额', total: '价税合计', discount: '折扣',
+    quantity: '数量', price: '单价', rate: '税率',
+  };
+
+  function billCompareSetStatus(text, isError) {
+    const el = billQ('compare-status');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('is-error', !!isError);
+  }
+
+  function billCompareUpdateControls() {
+    const c = billState.compare;
+    const run = billQ('compare-run');
+    const clear = billQ('compare-clear');
+    const exp = billQ('compare-export');
+    if (run) run.disabled = c.running || !c.tax || !c.k3;
+    if (clear) clear.disabled = c.running || !(c.tax || c.k3 || c.hbs);
+    if (exp) exp.disabled = c.running || !c.rows.length;
+  }
+
+  function billCompareSameFile(a, b) {
+    return !!(a && b && a.name === b.name && a.size === b.size && a.lastModified === b.lastModified);
+  }
+
+  function billCompareStatusText() {
+    const c = billState.compare;
+    const missing = ['tax', 'k3'].filter(kind => !c[kind]).map(kind => BILL_COMPARE_SIDES[kind]);
+    if (missing.length) return '请选择 ' + missing.join('、') + ' 文件';
+    return c.hbs ? '三方文件已就绪，可以开始核对' : '税务局与 K3 已就绪，可直接核对（HBS 可选）';
+  }
+
+  function billCompareResetFilter() {
+    const c = billState.compare;
+    c.rows = [];
+    c.filter = 'all';
+    c.sort = { key: '', dir: '' };
+    const select = billQ('compare-filter');
+    if (select) select.value = 'all';
+    billCompareApplySortMarks();
+  }
+
+  /* 上传区状态：按钮固定表示动作（选择/更换），文件名独立展示并可单独移除 */
+  function billCompareSyncUpload(kind) {
+    const file = billState.compare[kind];
+    const input = billQ('compare-' + kind);
+    const label = input && input.closest('.bill-compare-upload');
+    const pick = billQ('compare-' + kind + '-pick');
+    const chip = billQ('compare-' + kind + '-file');
+    const nameEl = billQ('compare-' + kind + '-file-name');
+    if (pick) pick.textContent = file ? '更换文件' : '选择文件';
+    if (chip) chip.hidden = !file;
+    if (nameEl) {
+      nameEl.textContent = file ? file.name : '';
+      nameEl.title = file ? file.name : '';
+    }
+    if (label) label.classList.toggle('has-file', !!file);
+  }
+
+  function billCompareSetFile(kind, file) {
+    const c = billState.compare;
+    if (c.running) return false;
+    if (file && !BILL_COMPARE_SUPPORTED.test(file.name || '')) {
+      billToast('三方对比只支持 Excel / CSV 文件，当前文件：' + (file.name || '未命名'), 'warn');
+      return false;
+    }
+    if (file) {
+      const clash = ['tax', 'k3', 'hbs'].find(other => other !== kind && billCompareSameFile(c[other], file));
+      if (clash) {
+        billToast('该文件与「' + BILL_COMPARE_SIDES[clash] + '」选择的是同一个文件，请重新选择。', 'warn');
+        return false;
+      }
+    }
+    c[kind] = file || null;
+    c.diffs = [];
+    c.summary = '';
+    billCompareResetFilter();
+    billCompareRender([], null);
+    billCompareSetStatus(billCompareStatusText());
+    billCompareUpdateControls();
+    billCompareSyncUpload(kind);
+    return true;
+  }
+
+  // 金额解析：无法识别的值返回 NaN（而不是静默当 0），由调用方计入「无法解析」并在结果里提示
+  function billCompareNumber(value) {
+    if (value == null) return 0;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+    let text = String(value).trim();
+    if (!text) return 0;
+    if (/^[-—–－一/／]+$/.test(text)) return 0; // 占位横线
+    text = text.replace(/[,\s\u3000¥￥$]/g, '');
+    let negative = false;
+    const bracket = /^\((.*)\)$/.exec(text); // 会计格式负数：(1,234.56)
+    if (bracket) { negative = true; text = bracket[1]; }
+    if (/-$/.test(text)) { negative = true; text = text.slice(0, -1); } // 尾负号：1,234.56-
+    if (/^-/.test(text)) { negative = true; text = text.slice(1); }
+    text = text.replace(/[^\d.]/g, ''); // 去掉「元」「%」等单位
+    if (!text || text === '.') return NaN;
+    const num = Number(text);
+    if (!Number.isFinite(num)) return NaN;
+    return negative ? -num : num;
+  }
+
+  function billCompareNormInvoice(value) {
+    if (value == null) return '';
+    return String(value)
+      // NFKC 把全角数字「２６３３」转半角；零宽空格/词连接符是 Excel 复制粘贴最常见的隐形脏字符
+      .normalize('NFKC')
+      .replace(/^'/, '')
+      .replace(/^="(.*)"$/, '$1')
+      .replace(/[\s\u3000\u200B-\u200D\u2060\uFEFF]/g, '')
+      .replace(/\.0+$/, '');
+  }
+
+  // 号码在 Excel 里是数字时，raw:false 会给科学计数法或已截断的显示值；用 raw:true 的原始整数兜底。
+  // 超过安全整数的长号码（如 20 位数电票号存成数字）精度已丢失，宁可跳过也不能拿去错配。
+  // 号码带前缀（No.2633…、发票号：2633…）时取唯一一段数字；出现两段（发票代码+号码）则跳过，不猜。
+  function billCompareInvoiceNo(textValue, rawValue) {
+    if (typeof rawValue === 'number' && !Number.isSafeInteger(rawValue)) return '';
+    let text = billCompareNormInvoice(textValue);
+    if (/^\d+$/.test(text)) return text;
+    if (/^[+-]?\d+(?:\.\d+)?[eE][+-]?\d+$/.test(text)) {
+      if (typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue > 0) return String(rawValue);
+      const rawText = billCompareNormInvoice(rawValue);
+      return /^\d+$/.test(rawText) ? rawText : text;
+    }
+    const groups = text.match(/\d{8,}/g) || [];
+    if (groups.length === 1) return groups[0];
+    if (groups.length > 1) return '';
+    return text;
+  }
+
+  // 表尾的合计/小计行会被误当成发票明细，必须跳过；限制字数避免把「合计科技有限公司」之类的购方名称误判
+  function billCompareIsSummaryRow(row) {
+    if (!Array.isArray(row)) return false;
+    for (const cell of row) {
+      const text = String(cell == null ? '' : cell).replace(/[\s\u3000]/g, '');
+      if (!text || text.length > 6) continue;
+      if (/^(合计|小计|总计|本页合计|本页小计|累计|以上合计|总金额)/.test(text)) return true;
+    }
+    return false;
+  }
+
+  function billCompareNormHead(text) {
+    return String(text == null ? '' : text).replace(/[\s\u3000]+/g, '').replace(/[()（）]/g, '');
+  }
+
+  function billCompareHeadList(header) {
+    return (Array.isArray(header) ? header : []).map(billCompareNormHead);
+  }
+
+  function billCompareExactCol(heads, field) {
+    const aliases = BILL_COMPARE_FIELDS[field].aliases.map(billCompareNormHead);
+    for (let i = 0; i < heads.length; i++) {
+      if (heads[i] && aliases.includes(heads[i])) return i;
+    }
+    return -1;
+  }
+
+  function billCompareHeaderMatches(cells) {
+    const heads = cells.map(billCompareNormHead);
+    let matched = 0;
+    BILL_COMPARE_FIELD_ORDER.forEach(field => {
+      if (billCompareExactCol(heads, field) >= 0) matched += 1;
+    });
+    return matched;
+  }
+
+  // 表头行判定：只要「发票号码 / 数电票号码」这一列精确命中，就认定是表头行
+  // 搜索范围放宽到前 30 行，覆盖电子税务局导出里「大标题 + 查询条件」在多行的情况
+  function billCompareLocateHeader(rows) {
+    if (!Array.isArray(rows)) return -1;
+    const limit = Math.min(rows.length, 30);
+    for (let i = 0; i < limit; i++) {
+      const heads = billCompareHeadList(rows[i]);
+      if (!heads.length) continue;
+      if (billCompareExactCol(heads, 'number') >= 0) return i;
+    }
+    return -1;
+  }
+
+  // 电子税务局的导出常见「两行表头」：上一行是大类（如 购买方信息），下一行是具体列（名称/识别号）。
+  // 逐列取第一个非空标题，能识别的字段更多时按两行表头处理。
+  function billCompareHeaderLayout(rows, headerRow) {
+    const primary = rows[headerRow] || [];
+    const secondary = rows[headerRow + 1] || [];
+    const widened = [];
+    const width = Math.max(primary.length, secondary.length);
+    for (let i = 0; i < width; i++) {
+      widened.push(billCompareNormHead(primary[i]) ? primary[i] : secondary[i]);
+    }
+    if (billCompareHeaderMatches(widened) > billCompareHeaderMatches(primary)) {
+      return { cells: widened, span: 2 };
+    }
+    return { cells: primary, span: 1 };
+  }
+
+  // 表头认不出来时，按「8 位以上连续数字」的命中数自动找发票号码列，而不是盲用兜底索引
+  function billCompareDetectNumberCol(rows, from) {
+    const start = Math.max(0, from);
+    const end = Math.min(rows.length, start + 100);
+    let width = 0;
+    for (let i = start; i < end; i++) width = Math.max(width, (rows[i] || []).length);
+    let best = -1;
+    let bestHits = 0;
+    for (let c = 0; c < width; c++) {
+      let hits = 0;
+      for (let i = start; i < end; i++) {
+        const text = billCompareNormInvoice((rows[i] || [])[c]);
+        if (/^\d{8,}$/.test(text) && !/^0+$/.test(text)) hits += 1;
+      }
+      if (hits > bestHits) { bestHits = hits; best = c; }
+    }
+    return bestHits >= 2 ? best : -1;
+  }
+
+  // 「发票号码」与「数电发票号码」常常同表共存：老税控票填前者、数电票填后者，必须两列一起看
+  function billCompareNumberColumns(cells) {
+    const list = [];
+    for (let i = 0; i < cells.length; i++) {
+      const head = billCompareNormHead(cells[i]);
+      if (!head) continue;
+      if (billCompareExactCol([head], 'number') >= 0) list.push(i);
+    }
+    return list;
+  }
+
+  function billCompareResolveCols(data, cfg) {
+    const fields = BILL_COMPARE_FIELD_ORDER;
+    const cols = {};
+    if (!(data.headerRow >= 0)) {
+      // 号码列不在表头里（如 K3 序时簿把发票号写在「摘要」列）：先自动定位号码列，
+      // 再尽量找一行「部分表头」，让税额/价税合计等字段仍按列名识别，而不是全部退回兜底索引。
+      const detected = billCompareDetectNumberCol(data.text, 0);
+      let width = 0;
+      for (const row of data.text) width = Math.max(width, (row || []).length);
+      let partialRow = -1;
+      let partialHeads = null;
+      for (let i = 0; i < Math.min(data.text.length, 10); i++) {
+        const heads = billCompareHeadList(data.text[i]);
+        let matched = 0;
+        BILL_COMPARE_FIELD_ORDER.forEach(field => {
+          if (field !== 'number' && billCompareExactCol(heads, field) >= 0) matched += 1;
+        });
+        if (matched >= 2) { partialRow = i; partialHeads = heads; break; }
+      }
+      const used = new Set();
+      const partial = {};
+      if (detected >= 0) { partial.number = detected; used.add(detected); }
+      if (partialHeads) {
+        BILL_COMPARE_FIELD_ORDER.forEach(field => {
+          if (field === 'number') return;
+          const at = billCompareExactCol(partialHeads, field);
+          if (at >= 0 && !used.has(at)) { partial[field] = at; used.add(at); }
+        });
+      }
+      fields.forEach(field => {
+        if (partial[field] != null) { cols[field] = partial[field]; return; }
+        if (field === 'number') { cols[field] = detected; return; }
+        const fallback = cfg.index[field] == null ? -1 : cfg.index[field];
+        cols[field] = fallback >= 0 && fallback < width ? fallback : -1;
+      });
+      return {
+        headerRow: partialRow >= 0 ? partialRow : 0,
+        dataStart: partialRow >= 0 ? partialRow + 1 : 1,
+        headerSpan: partialRow >= 0 ? 1 : 0,
+        headerFound: false,
+        partialHeaderRow: partialRow,
+        detectedNumber: detected >= 0,
+        numberCols: detected >= 0 ? [detected] : [],
+        cols,
+      };
+    }
+    const layout = billCompareHeaderLayout(data.text, data.headerRow);
+    const heads = billCompareHeadList(layout.cells);
+    const used = new Set();
+    const numberCols = billCompareNumberColumns(layout.cells);
+    if (numberCols.length) {
+      cols.number = numberCols[0];
+      numberCols.forEach(c => used.add(c));
+    }
+    // 第一轮只做精确匹配，先占住明确的列
+    fields.forEach(field => {
+      if (cols[field] != null) return;
+      const at = billCompareExactCol(heads, field);
+      if (at >= 0 && !used.has(at)) { cols[field] = at; used.add(at); }
+    });
+    // 第二轮对剩余字段做「包含且唯一」匹配，但不得占用已被占用的列
+    // （例如「不含税金额」包含「含税金额」，不能让它被误认成价税合计列）
+    fields.forEach(field => {
+      if (cols[field] != null) return;
+      const aliases = BILL_COMPARE_FIELDS[field].aliases.map(billCompareNormHead);
+      const hits = [];
+      for (let i = 0; i < heads.length; i++) {
+        if (!heads[i] || used.has(i)) continue;
+        if (aliases.some(alias => heads[i].includes(alias))) hits.push(i);
+      }
+      if (hits.length === 1) { cols[field] = hits[0]; used.add(hits[0]); }
+    });
+    let width = 0;
+    for (const row of data.text) width = Math.max(width, (row || []).length);
+    fields.forEach(field => {
+      if (cols[field] != null) return;
+      const fallback = cfg.index[field] == null ? -1 : cfg.index[field];
+      cols[field] = fallback >= 0 && fallback < width ? fallback : -1;
+    });
+    if (!numberCols.length && cols.number >= 0) numberCols.push(cols.number);
+    return {
+      headerRow: data.headerRow,
+      dataStart: data.headerRow + layout.span,
+      headerSpan: layout.span,
+      headerFound: true,
+      detectedNumber: numberCols.length > 0,
+      numberCols,
+      cols,
+    };
+  }
+
+  // 读取工作簿：指定工作表不存在直接报错；未指定时在全部工作表里选「有效发票行最多」的那张
+  async function billCompareReadFile(file, cfg) {
+    if (!file) throw new Error('缺少 Excel 文件');
+    if (typeof XLSX === 'undefined') throw new Error('Excel 解析库未加载');
+    const book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const all = book.SheetNames || [];
+    if (!all.length) throw new Error('工作簿中没有工作表：' + file.name);
+    let candidates = all;
+    if (cfg.sheet) {
+      if (!all.includes(cfg.sheet)) {
+        throw new Error('「' + file.name + '」中找不到工作表「' + cfg.sheet + '」，可用工作表：' + all.join('、'));
+      }
+      // 指定工作表优先，但当它是空表/说明页时允许回退到其他工作表取数据量最大的那张
+      candidates = [cfg.sheet].concat(all.filter(name => name !== cfg.sheet));
+    }
+    const buildSheet = name => {
+      const sheet = book.Sheets[name];
+      if (!sheet) return null;
+      return {
+        name,
+        text: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: false }),
+        raw: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: false }),
+      };
+    };
+    const scoreOfSheet = data => {
+      data.headerRow = billCompareLocateHeader(data.text);
+      let cols = [];
+      let start = 0;
+      if (data.headerRow >= 0) {
+        const layout = billCompareHeaderLayout(data.text, data.headerRow);
+        cols = billCompareNumberColumns(layout.cells);
+        start = data.headerRow + layout.span;
+      } else {
+        const detected = billCompareDetectNumberCol(data.text, 0);
+        if (detected >= 0) cols = [detected];
+      }
+      if (!cols.length) return -1;
+      let score = 0;
+      for (let i = start; i < data.text.length; i++) {
+        const row = data.text[i] || [];
+        const rawRow = data.raw[i] || [];
+        for (const col of cols) {
+          if (/\d{8,}/.test(billCompareInvoiceNo(row[col], rawRow[col]))) { score += 1; break; }
+        }
+      }
+      return score;
+    };
+    let best = null;
+    for (const name of candidates) {
+      const data = buildSheet(name);
+      if (!data) continue;
+      data.score = scoreOfSheet(data);
+      // 指定工作表一旦有有效数据就直接用它，避免被「行数更多」的汇总表顶掉
+      if (cfg.sheet && name === cfg.sheet) {
+        if (data.score > 0) return data;
+        best = best || data;
+        continue;
+      }
+      if (!best || data.score > best.score) best = data;
+    }
+    if (!best) throw new Error('工作簿中没有可读取的工作表：' + file.name);
+    return best;
+  }
+
+  function billCompareAggregate(data, cfg, label) {
+    const resolved = billCompareResolveCols(data, cfg);
+    const { headerRow, headerFound, cols } = resolved;
+    const numberCols = resolved.numberCols && resolved.numberCols.length
+      ? resolved.numberCols
+      : (cols.number >= 0 ? [cols.number] : []);
+    const has = {
+      amount: cols.amount >= 0,
+      tax: cols.tax >= 0,
+      total: cols.total >= 0,
+      discount: cols.discount >= 0,
+      quantity: cols.quantity >= 0,
+      price: cols.price >= 0,
+      rate: cols.rate >= 0,
+    };
+    // 缺「不含税金额」列但价税合计和税额都在时，用 价税合计 - 税额 派生（K3 序时簿就是这种情况）
+    const deriveAmount = !has.amount && has.total && has.tax;
+    if (deriveAmount) has.amount = true;
+    const stats = {
+      label, sheet: data.name, headerRow, headerFound, cols,
+      headerSpan: resolved.headerSpan, detectedNumber: resolved.detectedNumber,
+      partialHeaderRow: resolved.partialHeaderRow == null ? -1 : resolved.partialHeaderRow,
+      rows: 0, valid: 0, summaryRows: 0, inheritedRows: 0, skippedRows: 0, badValues: 0,
+      largeNumeric: 0, samples: [],
+    };
+    const readNum = (row, field) => {
+      if (!has[field]) return null;
+      const value = billCompareNumber(row[cols[field]]);
+      if (Number.isNaN(value)) { stats.badValues += 1; return null; }
+      return value;
+    };
+    const map = new Map();
+    let lastNo = '';
+    for (let i = resolved.dataStart || 0; i < data.text.length; i++) {
+      const row = data.text[i] || [];
+      const rawRow = data.raw[i] || [];
+      stats.rows += 1;
+      if (billCompareIsSummaryRow(row)) { stats.summaryRows += 1; continue; }
+      // 「发票号码」与「数电发票号码」同表共存时，逐行取第一个非空的号码列
+      let noCol = numberCols.length ? numberCols[0] : -1;
+      let noCell = null;
+      for (const col of numberCols) {
+        if (billCompareNormInvoice(row[col])) { noCol = col; noCell = row[col]; break; }
+      }
+      const rawNo = noCol >= 0 ? rawRow[noCol] : null;
+      // 超过 15 位的数值型号码在 Excel 里已丢精度，单独计数，报错时给可直接照做的提示
+      if (typeof rawNo === 'number' && !Number.isSafeInteger(rawNo)) stats.largeNumeric += 1;
+      const cellText = billCompareNormInvoice(noCell);
+      if (stats.samples.length < 3) {
+        const sample = cellText || (rawNo == null ? '' : String(rawNo));
+        if (sample) stats.samples.push(sample.slice(0, 40));
+      }
+      let no = billCompareInvoiceNo(noCell, rawNo);
+      if (!no) {
+        // 单元格有值却认不出来（脏字符/多段数字/超长数值）时跳过，绝不能并到上一张发票上
+        if (cellText) { stats.skippedRows += 1; continue; }
+        if (!lastNo) { stats.skippedRows += 1; continue; }
+        no = lastNo; // 合并单元格：发票号码只出现在首行
+        stats.inheritedRows += 1;
+      } else if (!/\d{8,}/.test(no) || /^0+$/.test(no)) {
+        stats.skippedRows += 1;
+        continue;
+      } else {
+        lastNo = no;
+      }
+      let rec = map.get(no);
+      if (!rec) {
+        rec = {
+          number: no, amount: 0, tax: 0, total: 0, discount: 0, quantity: 0, price: 0, rate: 0,
+          buyer: '', date: '', rows: 0, has: { ...has },
+        };
+        map.set(no, rec);
+      }
+      if (!rec.buyer && cols.buyer >= 0) rec.buyer = String(row[cols.buyer] == null ? '' : row[cols.buyer]).trim();
+      if (!rec.date && cols.date >= 0) rec.date = String(row[cols.date] == null ? '' : row[cols.date]).trim();
+      ['amount', 'tax', 'total', 'discount'].forEach(field => {
+        if (deriveAmount && field === 'amount') return; // 金额由价税合计-税额派生，不单独累加
+        const value = readNum(row, field);
+        if (value != null) rec[field] += value;
+      });
+      if (has.quantity) {
+        const value = readNum(row, 'quantity');
+        if (value != null) rec.quantity += value;
+      }
+      // 单价/税率只取首行，且只在该发票恰好一行明细时参与比对
+      if (has.price && rec.rows === 0) {
+        const value = readNum(row, 'price');
+        if (value != null) rec.price = value;
+      }
+      if (has.rate && rec.rows === 0) {
+        const value = readNum(row, 'rate');
+        if (value != null) rec.rate = value;
+      }
+      rec.rows += 1;
+      stats.valid += 1;
+    }
+    if (deriveAmount) {
+      map.forEach(rec => { rec.amount = rec.total - rec.tax; });
+    }
+    return { map, stats, cols, has, numberCols, deriveAmount };
+  }
+
+  function billCompareDiff(side, number, field, base, other, note) {
+    return { side, number, field, base, other, note };
+  }
+
+  function billCompareRowMatches(row, filter) {
+    if (!filter || filter === 'all') return true;
+    return filter.split(',').some(key => (row.notes[key] || []).length > 0);
+  }
+
+  /* 表头点击排序：缺值（'—'）固定排在末尾，不随方向翻转 */
+  function billCompareSortValue(row, key) {
+    if (key === 'index') return row.index;
+    if (key === 'problem') return row.problemCount || 0;
+    if (key === 'number' || key === 'buyer' || key === 'date') return row[key] || '';
+    const text = row[key];
+    if (typeof text !== 'string' || !text || text === '—') return null;
+    const num = billCompareNumber(text);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function billCompareSortRows(rows) {
+    const sort = billState.compare.sort || { key: '', dir: '' };
+    if (!sort.key || !sort.dir) return rows;
+    const dir = sort.dir === 'desc' ? -1 : 1;
+    return rows.slice().sort((a, b) => {
+      const va = billCompareSortValue(a, sort.key);
+      const vb = billCompareSortValue(b, sort.key);
+      const na = va == null;
+      const nb = vb == null;
+      if (na && nb) return a.index - b.index;
+      if (na) return 1;
+      if (nb) return -1;
+      const result = typeof va === 'string' || typeof vb === 'string'
+        ? String(va).localeCompare(String(vb), 'zh-Hans-CN', { numeric: true })
+        : va - vb;
+      return result === 0 ? a.index - b.index : dir * result;
+    });
+  }
+
+  function billCompareApplySortMarks() {
+    const table = document.getElementById('bill-compare-table');
+    if (!table || !table.tHead) return;
+    const sort = billState.compare.sort || { key: '', dir: '' };
+    table.tHead.querySelectorAll('th[data-sort-key]').forEach(th => {
+      const active = !!sort.dir && th.dataset.sortKey === sort.key;
+      if (active) {
+        th.dataset.dir = sort.dir;
+        th.setAttribute('aria-sort', sort.dir === 'asc' ? 'ascending' : 'descending');
+      } else {
+        delete th.dataset.dir;
+        th.setAttribute('aria-sort', 'none');
+      }
+    });
+  }
+
+  function billCompareToggleSort(key) {
+    const c = billState.compare;
+    if (!c.rows.length) return;
+    const cur = c.sort || { key: '', dir: '' };
+    c.sort = { key, dir: cur.key === key && cur.dir === 'asc' ? 'desc' : 'asc' };
+    billCompareRender(c.rows, c.summary);
+  }
+
+  function billCompareRender(rows, summary) {
+    const c = billState.compare;
+    const allRows = rows || c.rows || [];
+    const shown = billCompareSortRows(allRows).filter(r => billCompareRowMatches(r, c.filter));
+    const body = billQ('compare-diff-body');
+    if (body) {
+      body.innerHTML = '';
+      shown.forEach(r => {
+        // 数据列只留颜色 + 方向箭头，完整说明集中到「问题」列与 title
+        const flags = field => (r.flags[field] || []).map(f => {
+          const arrow = f.dir === 0 ? '!' : f.dir > 0 ? '↑' : '↓';
+          const cls = f.dir === 0 ? 'is-self' : f.dir > 0 ? 'is-up' : 'is-down';
+          return `<sup class="bill-compare-flag ${cls}" title="${escapeHtml(f.tip)}">${escapeHtml(f.side)}${arrow}</sup>`;
+        }).join('');
+        const problems = BILL_COMPARE_NOTE_KEYS.flatMap(key => (r.notes[key] || []).map(text => ({ key, text })));
+        const tips = r.tips && r.tips.length ? ' title="' + escapeHtml(r.tips.join('；')) + '"' : '';
+        const problemCell = problems.length
+          ? '<td class="bill-problem-cell"' + tips + '>' + problems
+            .map(it => `<span class="bill-problem-chip is-${it.key}">${escapeHtml(it.text)}</span>`)
+            .join('') + '</td>'
+          : '<td class="bill-problem-cell">—</td>';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td class="bill-compare-index">${r.index}</td>`
+          + `<td class="bill-mono">${escapeHtml(r.number)}</td>`
+          + `<td>${escapeHtml(r.buyer || '—')}</td>`
+          + `<td>${escapeHtml(r.date || '—')}</td>`
+          + `<td>${escapeHtml(r.amount)}${flags('amount')}</td>`
+          + `<td>${escapeHtml(r.tax)}${flags('tax')}</td>`
+          + `<td>${escapeHtml(r.total)}${flags('total')}</td>`
+          + `<td>${escapeHtml(r.discount)}${flags('discount')}</td>`
+          + problemCell;
+        body.appendChild(tr);
+      });
+    }
+    const empty = billQ('compare-empty');
+    if (empty) {
+      empty.hidden = shown.length > 0;
+      if (shown.length) {
+        // 有数据时该提示已被隐藏，无需改文案
+      } else if (!summary) {
+        empty.textContent = '选择文件并开始核对后，这里会显示差异明细';
+      } else if (c.filter === 'all' && !summary.diffs) {
+        empty.textContent = '三方数据一致，未发现差异';
+      } else {
+        empty.textContent = '当前筛选条件下没有明细';
+      }
+    }
+    const tableWrap = body && body.closest('.bill-table-wrap');
+    if (tableWrap) tableWrap.hidden = shown.length === 0;
+    const hint = billQ('compare-summary');
+    if (hint) {
+      if (!summary) {
+        hint.textContent = '尚未核对';
+      } else {
+        const hbs = summary.hbs >= 0 ? ` · HBS ${summary.hbs} 张` : '';
+        hint.textContent = `税务局 ${summary.tax} 张 · K3 ${summary.k3} 张${hbs} · 问题 ${summary.rows} 张 · 差异 ${summary.diffs} 处`
+          + (c.filter === 'all' ? '' : ` · 当前显示 ${shown.length} 张`);
+      }
+    }
+    const notice = billQ('compare-notice');
+    if (notice) {
+      const lines = summary && summary.warnings ? summary.warnings : [];
+      notice.hidden = lines.length === 0;
+      notice.classList.toggle('warn', lines.length > 0);
+      const textEl = billQ('compare-notice-text');
+      if (textEl) textEl.textContent = lines.join('；');
+    }
+    billCompareApplySortMarks();
+  }
+
+  function billCompareClear() {
+    const c = billState.compare;
+    if (c.running) return;
+    c.tax = null; c.k3 = null; c.hbs = null; c.diffs = []; c.summary = '';
+    billCompareResetFilter();
+    ['tax', 'k3', 'hbs'].forEach(kind => {
+      const input = billQ('compare-' + kind);
+      if (input) input.value = '';
+      const label = input && input.closest('.bill-compare-upload');
+      if (label) label.classList.remove('is-dragover');
+      billCompareSyncUpload(kind);
+    });
+    billCompareRender([], null);
+    billCompareSetStatus(billCompareStatusText());
+    billCompareUpdateControls();
+  }
+
+  function billCompareExport() {
+    const c = billState.compare;
+    if (!c.rows.length) {
+      billToast('没有可导出的差异明细。', 'warn');
+      return;
+    }
+    if (typeof XLSX === 'undefined') {
+      billToast('Excel 解析库未加载，暂时无法导出。', 'warn');
+      return;
+    }
+    const header = ['序号', '发票号码', '购买方名称', '开票日期', '不含税金额', '税额', '价税合计', '折扣额', '问题说明'];
+    const cell = value => {
+      if (typeof value !== 'string' || value === '' || value === '—') return value;
+      const num = Number(value);
+      return Number.isFinite(num) ? num : value;
+    };
+    const aoa = [header];
+    c.rows.forEach(r => {
+      aoa.push([
+        r.index, r.number, r.buyer || '', r.date || '',
+        cell(r.amount), cell(r.tax), cell(r.total), cell(r.discount),
+        BILL_COMPARE_NOTE_KEYS.flatMap(key => r.notes[key] || []).join('；'),
+      ]);
+    });
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(aoa), '差异明细');
+    const data = XLSX.write(book, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    triggerDownload(blob, '三方对比差异_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+    billToast('已导出 ' + c.rows.length + ' 张差异明细。', 'info');
+  }
+
+  async function billCompareRun() {
+    const c = billState.compare;
+    if (c.running) return;
+    if (!c.tax || !c.k3) {
+      billToast('请先选择税务局与 K3 的 Excel 文件。', 'warn');
+      return;
+    }
+    if (billCompareSameFile(c.tax, c.k3)
+      || (c.hbs && (billCompareSameFile(c.tax, c.hbs) || billCompareSameFile(c.k3, c.hbs)))) {
+      billToast('三方中存在重复选择同一个文件，核对结果必然全部一致，请确认文件是否选错。', 'warn');
+      return;
+    }
+    c.running = true;
+    billCompareUpdateControls();
+    billCompareSetStatus('正在读取并核对三方 Excel…');
+    try {
+      const [taxData, k3Data, hbsData] = await Promise.all([
+        billCompareReadFile(c.tax, BILL_COMPARE_COLS.tax),
+        billCompareReadFile(c.k3, BILL_COMPARE_COLS.k3),
+        c.hbs ? billCompareReadFile(c.hbs, BILL_COMPARE_COLS.hbs) : Promise.resolve(null),
+      ]);
+      const taxAgg = billCompareAggregate(taxData, BILL_COMPARE_COLS.tax, '税务局');
+      const k3Agg = billCompareAggregate(k3Data, BILL_COMPARE_COLS.k3, 'K3');
+      const hbsAgg = hbsData ? billCompareAggregate(hbsData, BILL_COMPARE_COLS.hbs, 'HBS') : null;
+      // 空结果继续比对会产出成百上千条假「缺失」，这里直接失败并说清原因
+      const emptyReason = agg => {
+        const s = agg.stats;
+        const numberCols = agg.numberCols && agg.numberCols.length ? agg.numberCols : [agg.cols.number];
+        const parts = [
+          '「' + s.sheet + '」' + (s.headerFound ? '表头在第 ' + (s.headerRow + 1) + ' 行' : '未识别到表头'),
+          '发票号码取第 ' + numberCols.map(col => col + 1).join('/') + ' 列',
+          '共 ' + s.rows + ' 行数据都无法取到有效号码',
+        ];
+        if (s.largeNumeric) parts.push('其中 ' + s.largeNumeric + ' 个号码是超过 15 位的数值，Excel 已丢失末位精度');
+        if (s.samples.length) parts.push('号码列示例：' + s.samples.join(' / '));
+        parts.push('请把发票号码列设为文本格式后重新导出');
+        return parts.join('；') + '。';
+      };
+      const dumpRows = (label, data) => {
+        if (data) console.warn('[三方对比] ' + label + ' 工作表「' + data.name + '」前 8 行：', data.text.slice(0, 8));
+      };
+      if (!taxAgg.map.size) {
+        dumpRows('税务局', taxData);
+        throw new Error('税务局文件中没有识别到有效发票号码：' + emptyReason(taxAgg));
+      }
+      if (!k3Agg.map.size) {
+        dumpRows('K3', k3Data);
+        throw new Error('K3 文件中没有识别到有效发票号码：' + emptyReason(k3Agg));
+      }
+      if (hbsAgg && !hbsAgg.map.size) {
+        dumpRows('HBS', hbsData);
+        throw new Error('HBS 文件中没有识别到有效发票号码：' + emptyReason(hbsAgg));
+      }
+      const fmt = (v, digits) => (typeof v === 'number' ? v.toFixed(digits == null ? 2 : digits) : String(v == null ? '' : v));
+      const diffs = [];
+      const others = [{ agg: k3Agg, label: 'K3' }];
+      if (hbsAgg) others.push({ agg: hbsAgg, label: 'HBS' });
+
+      // 以税务局为基准逐票比对；只比对双方都识别到的列，避免列缺失被误报成金额差异
+      for (const [no, base] of taxAgg.map) {
+        for (const side of others) {
+          const other = side.agg.map.get(no);
+          if (!other) {
+            diffs.push(billCompareDiff(side.label, no, 'number', base.number, '缺失', side.label + ' 中未找到该发票'));
+            continue;
+          }
+          for (const field of BILL_COMPARE_NUM_FIELDS) {
+            if (!base.has[field.key] || !other.has[field.key]) continue;
+            // 单价/税率只在这张发票恰好一行明细时才可比，多行明细的单价没有可比性
+            if ((field.key === 'price' || field.key === 'rate') && (base.rows !== 1 || other.rows !== 1)) continue;
+            const delta = base[field.key] - other[field.key];
+            if (Math.abs(delta) >= BILL_COMPARE_TOL[field.key]) {
+              diffs.push(billCompareDiff(
+                side.label, no, field.key,
+                fmt(base[field.key], field.digits), fmt(other[field.key], field.digits),
+                '以税务局为准（差 ' + fmt(delta, field.digits) + '）'
+              ));
+            }
+          }
+        }
+        // 税务局行内自洽：金额 + 税额 = 价税合计（允许折扣已在金额中扣减）
+        if (base.has.total && base.has.amount && base.has.tax) {
+          const expect = base.amount + base.tax;
+          let consistent = Math.abs(base.total - expect) < BILL_COMPARE_TOL.total;
+          if (!consistent && base.has.discount) {
+            consistent = Math.abs(base.total - (expect - base.discount)) < BILL_COMPARE_TOL.total;
+          }
+          if (!consistent) {
+            diffs.push(billCompareDiff('税务局', no, 'totalSelf', fmt(expect), fmt(base.total), '金额+税额与价税合计不符'));
+          }
+        }
+      }
+
+      // 反向校验：K3/HBS 里多出来的发票，税务局侧没有
+      for (const side of others) {
+        for (const no of side.agg.map.keys()) {
+          if (!taxAgg.map.has(no)) {
+            diffs.push(billCompareDiff(side.label, no, 'number', '缺失', no, '税务局中未找到该发票'));
+          }
+        }
+      }
+
+      // K3 与 HBS 的折扣额互比；一方缺票已由「发票缺失/多出」报过，这里不再重复计数
+      if (hbsAgg && k3Agg.has.discount && hbsAgg.has.discount) {
+        for (const [no, k3] of k3Agg.map) {
+          const hbs = hbsAgg.map.get(no);
+          if (!hbs) continue;
+          const delta = k3.discount - hbs.discount;
+          if (Math.abs(delta) >= BILL_COMPARE_TOL.discount) {
+            diffs.push(billCompareDiff('K3/HBS', no, 'discount', fmt(k3.discount), fmt(hbs.discount), 'K3 与 HBS 不一致（差 ' + fmt(delta) + '）'));
+          }
+        }
+      }
+
+      const rowMap = new Map();
+      function ensureCompareRow(no) {
+        let row = rowMap.get(no);
+        if (row) return row;
+        const tax = taxAgg.map.get(no);
+        const k3 = k3Agg.map.get(no);
+        const hbs = hbsAgg ? hbsAgg.map.get(no) : null;
+        const primary = tax || k3 || hbs;
+        let discount = '—';
+        if (k3 && k3.has.discount) discount = fmt(k3.discount);
+        else if (hbs && hbs.has.discount) discount = fmt(hbs.discount);
+        row = {
+          number: no,
+          index: 0,
+          problemCount: 0,
+          buyer: primary ? primary.buyer : '',
+          date: primary ? primary.date : '',
+          amount: primary && primary.has.amount ? fmt(primary.amount) : '—',
+          tax: primary && primary.has.tax ? fmt(primary.tax) : '—',
+          total: primary && primary.has.total ? fmt(primary.total) : '—',
+          discount,
+          notes: {},
+          tips: [],
+          // 有独立列的字段才在数据列上打方向标记
+          flags: { amount: [], tax: [], total: [], discount: [] },
+        };
+        BILL_COMPARE_NOTE_KEYS.forEach(key => { row.notes[key] = []; });
+        rowMap.set(no, row);
+        return row;
+      }
+      diffs.forEach(d => {
+        const row = ensureCompareRow(d.number);
+        if (d.field === 'number') {
+          // 缺失与多出分开存放，筛选「发票缺失」时不再混进「多出」
+          if (d.other === '缺失') row.notes.missing.push(d.side + ' 缺失');
+          else row.notes.extra.push(d.side + ' 多出');
+          return;
+        }
+        if (d.field === 'totalSelf') {
+          row.notes.total.push('行内 金额+税额=' + d.base + ' ≠ 价税合计=' + d.other);
+          row.flags.total.push({ side: '税局', dir: 0, tip: '税务局行内「金额+税额」与价税合计不符' });
+          return;
+        }
+        const short = BILL_COMPARE_SHORT_LABELS[d.field] || d.field;
+        const bucket = row.notes[d.field] ? row.notes[d.field] : row.notes.amount;
+        bucket.push(d.side + ' ' + short + ' ' + d.other);
+        if (d.note) row.tips.push(d.side + ' ' + short + '：' + d.note);
+        if (row.flags[d.field]) {
+          const base = billCompareNumber(d.base);
+          const other = billCompareNumber(d.other);
+          const dir = Number.isFinite(other) && Number.isFinite(base)
+            ? (other > base ? 1 : other < base ? -1 : 0)
+            : 0;
+          row.flags[d.field].push({
+            side: d.side === 'K3/HBS' ? 'HBS' : d.side,
+            dir,
+            tip: d.side + ' ' + short + ' ' + d.other + (d.note ? '（' + d.note + '）' : ''),
+          });
+        }
+      });
+
+      // 序号在排序后固定，切换筛选不会让同一张发票换号
+      const rows = Array.from(rowMap.values())
+        .sort((a, b) => a.number.localeCompare(b.number, 'zh-Hans-CN', { numeric: true }));
+      rows.forEach((row, idx) => {
+        row.index = idx + 1;
+        row.problemCount = BILL_COMPARE_NOTE_KEYS.reduce((n, key) => n + (row.notes[key] || []).length, 0);
+      });
+
+      const warnings = [];
+      [taxAgg, k3Agg, hbsAgg].filter(Boolean).forEach(agg => {
+        const s = agg.stats;
+        if (!s.headerFound) {
+          const extra = Object.keys(agg.cols).filter(field => field !== 'number' && agg.cols[field] >= 0);
+          const where = s.detectedNumber
+            ? '已自动定位发票号码列（第 ' + (agg.cols.number + 1) + ' 列）'
+            : '按兜底索引取发票号码列（第 ' + (agg.cols.number + 1) + ' 列）';
+          if (s.partialHeaderRow >= 0) {
+            warnings.push(s.label + ' 表头里没有「发票号码」列名，' + where
+              + '，其余字段按第 ' + (s.partialHeaderRow + 1) + ' 行表头识别'
+              + (extra.length ? '，请核对列顺序' : ''));
+          } else {
+            warnings.push(s.label + ' 未识别到发票表头，' + where
+              + (extra.length ? '，其余列按兜底索引读取，请核对列顺序' : '，其余字段未参与比对'));
+          }
+        }
+        if (agg.deriveAmount) {
+          warnings.push(s.label + ' 没有不含税金额列，金额已按「价税合计 - 税额」派生');
+        }
+        if (s.inheritedRows) warnings.push(s.label + ' 有 ' + s.inheritedRows + ' 行沿用上一行发票号码（合并单元格）');
+        if (s.summaryRows) warnings.push(s.label + ' 跳过 ' + s.summaryRows + ' 行合计/小计');
+        if (s.skippedRows) warnings.push(s.label + ' 跳过 ' + s.skippedRows + ' 行无有效发票号码');
+        if (s.badValues) warnings.push(s.label + ' 有 ' + s.badValues + ' 个金额/数量单元格无法解析，已忽略');
+      });
+      ['total', 'discount', 'quantity', 'price', 'rate'].forEach(field => {
+        if (!taxAgg.has[field]) return;
+        const lacking = [k3Agg, hbsAgg].filter(Boolean).filter(agg => !agg.has[field]);
+        if (lacking.length) {
+          warnings.push('税务局有「' + BILL_COMPARE_FIELDS[field].label + '」列，但 ' + lacking.map(agg => agg.stats.label).join('、') + ' 没有，该字段未参与比对');
+        }
+      });
+
+      const summary = {
+        tax: taxAgg.map.size,
+        k3: k3Agg.map.size,
+        hbs: hbsAgg ? hbsAgg.map.size : -1,
+        diffs: diffs.length,
+        rows: rows.length,
+        warnings,
+      };
+      c.diffs = diffs;
+      c.rows = rows;
+      c.summary = summary;
+      billCompareRender(rows, summary);
+      billCompareSetStatus(rows.length ? `核对完成：${rows.length} 张发票存在差异` : '核对完成：三方数据一致');
+      console.log('[三方对比] 核对完成', summary, {
+        tax: c.tax.name, k3: c.k3.name, hbs: c.hbs ? c.hbs.name : '未上传',
+        sheets: [taxAgg.stats.sheet, k3Agg.stats.sheet, hbsAgg ? hbsAgg.stats.sheet : '未上传'],
+        columns: { tax: taxAgg.cols, k3: k3Agg.cols, hbs: hbsAgg ? hbsAgg.cols : null },
+      });
+      if (warnings.length) console.warn('[三方对比] 数据读取提示：', warnings);
+      if (diffs.length) {
+        console.warn('[三方对比] 发现 ' + diffs.length + ' 处不一致：');
+        console.table(diffs.map(d => ({ 对比方: d.side, 发票号码: d.number, 字段: d.field, 基准值: d.base, 对比值: d.other, 说明: d.note })));
+        diffs.forEach(d => console.warn('[三方对比] ' + [d.side, d.number, d.field, '基准=' + d.base, '对比=' + d.other, d.note].join(' | ')));
+      } else {
+        console.log('[三方对比] 未发现不一致。');
+      }
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      console.error('[三方对比] 核对失败', err);
+      billCompareSetStatus('核对失败：' + message, true);
+      billToast('三方核对失败：' + message, 'warn');
+    } finally {
+      c.running = false;
+      billCompareUpdateControls();
+    }
   }
 
   const billApp = {
@@ -11744,6 +12768,12 @@ ${rows}</body></html>`;
     refreshPreview: billRefreshPreview,
     showDetail: billShowInvoiceDetail,
     confirm: billConfirmAction,
+    compare: billCompareRun,
+    setCompareFiles(files) {
+      if (billState.compare.running) return false;
+      ['tax', 'k3', 'hbs'].forEach(kind => billCompareSetFile(kind, files && files[kind]));
+      return true;
+    },
   };
   window.addEventListener('billapp:open', event => {
     const page = event && event.detail && event.detail.page;
@@ -11786,7 +12816,7 @@ ${rows}</body></html>`;
       billPreferredLength, billReadOrderSheets, billScanOrderCandidates,
       billReadOrderNumbers, billImportOrder, billRecordsToXlsx, billResultsToXlsx,
       billCacheClear, billCacheStats, billDecodeQrFromCanvas,
-      billMergeRecordsToPdf, billRenamedZip, billApp,
+      billMergeRecordsToPdf, billRenamedZip, billApp, billCompareRun, billCompareAggregate,
     };
   }
 })();

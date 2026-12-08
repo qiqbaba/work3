@@ -39,5 +39,5 @@
     receipt: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"></path><line x1="9" y1="8" x2="15" y2="8"></line><line x1="9" y1="12" x2="15" y2="12"></line><line x1="9" y1="16" x2="13" y2="16"></line>',
   };
 
-  const CAT_NAMES = { pdf: 'PDF 处理', img: '图片工具', bill: '票据识别' };
+  const CAT_NAMES = { pdf: 'PDF 处理', img: '图片工具', bill: '票据' };
 

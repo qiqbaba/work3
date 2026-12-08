@@ -174,7 +174,7 @@
     renderQuickSections();
   });
 
-  // 票据识别不是工具分类：导航项点击后直接进入独立工作台，不渲染卡片
+  // 票据不是工具分类：导航项点击后直接进入工作台，不渲染卡片
   const CAT_ORDER = ['pdf', 'img'];
 
   function highlightMatch(value) {

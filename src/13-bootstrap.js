@@ -34,7 +34,7 @@
       billPreferredLength, billReadOrderSheets, billScanOrderCandidates,
       billReadOrderNumbers, billImportOrder, billRecordsToXlsx, billResultsToXlsx,
       billCacheClear, billCacheStats, billDecodeQrFromCanvas,
-      billMergeRecordsToPdf, billRenamedZip, billApp,
+      billMergeRecordsToPdf, billRenamedZip, billApp, billCompareRun, billCompareAggregate,
     };
   }
 })();

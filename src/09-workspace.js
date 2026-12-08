@@ -45,7 +45,7 @@
       guardBusyAction();
       return false;
     }
-    // 从票据识别工作台返回时关闭全屏应用视图和可能打开的弹窗。
+    // 从票据面板返回时关闭工作台视图和可能打开的弹窗。
     if (document.body.classList.contains('bill-app-active')) {
       window.dispatchEvent(new CustomEvent('billapp:close'));
       const billView = $('billAppView');
@@ -72,7 +72,7 @@
     return true;
   }
 
-  /* 票据识别：没有工具卡片，导航或首页入口点击后直接进入全屏工作台 */
+  /* 票据：作为工具箱页面内容直接打开，导航与首页入口共用同一路由 */
   function openBillWorkbench(options) {
     if (state.busy && !(options && options.fromRoute)) {
       guardBusyAction();
@@ -92,7 +92,7 @@
     window.dispatchEvent(new CustomEvent('billapp:open', { detail: { page } }));
     if (typeof billShowPage === 'function') billShowPage(page, { fromRoute: true });
     syncRoute('#/bill/' + page);
-    focusView($('bill-page-title'));
+    focusView(document.querySelector('.bill-nav-item'));
     return true;
   }
 
@@ -108,7 +108,7 @@
       if (!openTool(decodeURIComponent(toolMatch[1]), { fromRoute: true })) syncRoute('#/home', true);
       return;
     }
-    const billMatch = hash.match(/^#\/bill\/(bank|acceptance|invoice|settings)/);
+    const billMatch = hash.match(/^#\/bill\/(bank|acceptance|invoice|compare|settings)/);
     if (billMatch) {
       openBillWorkbench({ fromRoute: true, page: billMatch[1] });
       return;

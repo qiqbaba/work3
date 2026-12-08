@@ -164,7 +164,7 @@ const browser = await playwright.chromium.launch({ headless: true, args: ['--no-
 
   check(result.libs.jsQR === 'function', 'jsQR 未加载');
   check(result.tools === 79, '工具总数应为 79，实际 ' + result.tools);
-  check(result.navCount === 4 && result.pageIds.length === 4, '工作台应有 4 个导航项 / 4 个页面：' + JSON.stringify(result.pageIds));
+  check(result.navCount === 5 && result.pageIds.length === 5, '工作台应有 5 个导航项 / 5 个页面：' + JSON.stringify(result.pageIds));
   check(result.records.length >= 3, '真实发票解析数量不足');
   for (const r of result.records) {
     check(r.from_qr === true, `${r.name}：二维码未解码成功`);
@@ -286,8 +286,8 @@ async function uiFlow(url, label) {
   check(info.cards === 79, `${label} 工具卡数量=${info.cards}`);
   check(info.libs.jsQR === 'function', `${label} jsQR 未加载`);
   check(info.renderOk === true, `${label} PDF.js 页面渲染失败（二维码解码依赖它）`);
-  check(info.appActive === true && info.navCount === 4 && info.invoicePageActive === true,
-    `${label} 工作台 / 四页导航异常：${JSON.stringify(info)}`);
+  check(info.appActive === true && info.navCount === 5 && info.invoicePageActive === true,
+    `${label} 工作台 / 五页导航异常：${JSON.stringify(info)}`);
   check(info.rows === 1, `${label} 发票表格未渲染：${info.rows}`);
   const firstNumber = (pdfNames[0].match(/\d{20}/) || [''])[0];
   check(info.rowText.includes(firstNumber), `${label} 表格行缺少真实发票号码：${info.rowText.slice(0, 160)}`);

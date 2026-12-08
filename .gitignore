@@ -12,14 +12,6 @@ test-results/
 playwright-report/
 playwright/.cache/
 
-# 安装 / 更新脚本产生的临时文件与本地状态
-*.new
-*.bak
-*.tmp
-*.log
-config.json
-version.txt
-
 # 编辑器与系统文件
 .DS_Store
 Thumbs.db

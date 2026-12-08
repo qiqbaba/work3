@@ -5,9 +5,8 @@
  *   node build_single.js            生成全部产物；内容不变时不会写盘（幂等）
  *   node build_single.js --check    只校验产物与源码是否一致，供 CI / verify.js 使用
  *
- * 唯一真相源：index.html、style.css、src/manifest.json + src/**、lib/*.min.js、
- *             install.bat / install.ps1 / update.ps1
- * 生成产物：  app.js、selftest.html、office-toolbox-offline.html、version.json
+ * 唯一真相源：index.html、style.css、src/manifest.json + src/**、lib/*.min.js
+ * 生成产物：  app.js、selftest.html、office-toolbox-offline.html
  *
  * 设计约束：离线单文件版必须能在 file:// 下双击运行，因此源码分区以
  * classic script 片段存放，构建期按 manifest 拼进同一个 IIFE。这样既让
@@ -17,14 +16,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const vm = require('vm');
 
 const ROOT = __dirname;
 const SRC = path.join(ROOT, 'src');
 const read = p => fs.readFileSync(p, 'utf8');
-const readBuf = p => fs.readFileSync(p);
-const sha = data => crypto.createHash('sha256').update(data).digest('hex');
 const assert = (ok, msg) => { if (!ok) throw new Error('构建失败: ' + msg); };
 
 const CSS_TAG = '<link rel="stylesheet" href="./style.css">';
@@ -34,13 +30,11 @@ const VENDOR_TAG = [
   '  <script src="./lib/pdf-lib.min.js"></script>',
   '  <script src="./lib/jszip.min.js"></script>',
   '  <script src="./lib/jsqr.js"></script>',
+  '  <script src="./lib/xlsx.full.min.js"></script>',
 ].join('\n');
 const APP_TAG = '  <script src="./app.js"></script>';
-const DEPLOY_RE = /  <!-- LAN Deployment Logic \(active only when served over http\/https\) -->[\s\S]*?\n  <\/script>\n/;
-const DEPLOY_SECTION_RE = / {8}<!-- LAN Deployment Card \(shown only when accessed over http\/https\) -->\n {8}<section class="card deploy-card" id="deploySection"[\s\S]*?\n {8}<\/section>\n/;
-const DEPLOY_CSS_RE = /\/\* ={4,} Deploy Card ={4,} \*\/[\s\S]*?(?=\/\* ={4,} )/;
 
-const OUTPUTS = ['app.js', 'selftest.html', 'office-toolbox-offline.html', 'version.json'];
+const OUTPUTS = ['app.js', 'selftest.html', 'office-toolbox-offline.html'];
 
 function compute() {
   const manifestFiles = JSON.parse(read(path.join(SRC, 'manifest.json')));
@@ -61,10 +55,6 @@ function compute() {
   const indexHtml = read(path.join(ROOT, 'index.html'));
   const css = read(path.join(ROOT, 'style.css'));
   const lib = name => read(path.join(ROOT, 'lib', name));
-  const vendor = Object.fromEntries(
-    ['pdf.min.js', 'pdf.worker.min.js', 'pdf-lib.min.js', 'jszip.min.js', 'jsqr.js']
-      .map(n => [n, sha(readBuf(path.join(ROOT, 'lib', n)))])
-  );
 
   // 锚点必须全部命中；旧构建器会静默降级成半成品，这里改为硬失败。
   assert(indexHtml.includes(CSS_TAG), 'index.html 缺少 style.css 引用锚点');
@@ -72,10 +62,7 @@ function compute() {
   assert((indexHtml.match(new RegExp(escapeRegExp(APP_TAG), 'g')) || []).length === 1,
     'index.html 中 app.js 引用锚点必须恰好出现一次');
 
-  // 离线单文件版没有局域网安装入口，部署卡片及其样式无需随包分发。
-  assert(DEPLOY_SECTION_RE.test(indexHtml), 'index.html 缺少局域网部署卡片锚点');
-  assert(DEPLOY_CSS_RE.test(css), 'style.css 缺少 Deploy Card 样式块');
-  const inlineCss = `<style>\n${css.replace(DEPLOY_CSS_RE, '')}\n  </style>`;
+  const inlineCss = `<style>\n${css}\n  </style>`;
   // 内联顺序与源码版 index.html 保持一致，避免两份产物的依赖加载顺序漂移。
   const inlineVendor = [
     '  <!-- 100% 离线自包含第三方库 -->',
@@ -86,25 +73,18 @@ function compute() {
     '  <script>', lib('pdf-lib.min.js'), '  </script>',
     '  <script>', lib('jszip.min.js'), '  </script>',
     '  <script>', lib('jsqr.js'), '  </script>',
+    '  <script>', lib('xlsx.full.min.js'), '  </script>',
   ].join('\n');
   const inlineApp = ['  <!-- 核心业务交互逻辑 -->', '  <script>', app, '  </script>'].join('\n');
 
-  let single = indexHtml
+  const single = indexHtml
     .replace(CSS_TAG, () => inlineCss)
     .replace(VENDOR_TAG, () => inlineVendor)
     .replace(APP_TAG, () => inlineApp);
 
-  // 离线单文件版不提供局域网安装入口，去掉只在 http(s) 下生效的部署脚本与卡片。
-  assert(DEPLOY_RE.test(single), '未找到可移除的 LAN 部署脚本');
-  single = single.replace(DEPLOY_RE, '');
-  assert(DEPLOY_SECTION_RE.test(single), '未找到可移除的局域网部署卡片');
-  single = single.replace(DEPLOY_SECTION_RE, '');
-
   // 输出校验：不允许残留任何相对外链，确保真正 100% 自包含。
   assert(!/<script[^>]+src="\.\//.test(single), '单文件版残留 <script src="./..."> 外链');
   assert(!/<link[^>]+href="\.\//.test(single), '单文件版残留 <link href="./..."> 外链');
-  assert(!single.includes('id="deploySection"'), '单文件版残留局域网部署卡片');
-  assert(!single.includes('.deploy-card'), '单文件版残留部署卡片样式');
   assert(single.includes('id="pdfWorkerCode"'), '单文件版缺少内嵌 Worker');
   assert(single.includes(inlineApp), '单文件版未内联 app.js');
   assert(/<\/body>/.test(single), '单文件版结构不完整');
@@ -117,49 +97,12 @@ function compute() {
     '  <script src="./selftest.js"></script>',
   ].join('\n'));
 
-  const singleBuf = Buffer.from(single, 'utf8');
-  const scripts = Object.fromEntries(
-    ['install.bat', 'install.ps1', 'update.ps1']
-      .map(n => [n, sha(readBuf(path.join(ROOT, n)))])
-  );
-  // 安装/更新脚本同样是发布输入：只哈希单文件 HTML 会让脚本改动后 version 不变，
-  // 服务端不发布新版本、已安装客户端也不会拉取修复后的脚本。
-  const version = 'v' + sha(Buffer.concat([
-    singleBuf,
-    Buffer.from(JSON.stringify({ scripts, vendor }), 'utf8'),
-  ])).slice(0, 16);
-
-  let updated = new Date().toISOString();
-  let manifest = {};
-  const versionPath = path.join(ROOT, 'version.json');
-  if (fs.existsSync(versionPath)) {
-    try { manifest = JSON.parse(read(versionPath)); } catch (e) { /* 首次构建 */ }
-    if (manifest.version === version && manifest.updated) updated = manifest.updated;
-  }
-  const versionJson = JSON.stringify({
-    schemaVersion: 2,
-    name: 'office-toolbox',
-    product: '办公文件工具箱',
-    file: 'office-toolbox-offline.html',
-    notes: '单文件离线版；客户端更新前必须校验 sha256 与 size',
-    version,
-    updated,
-    size: singleBuf.length,
-    sha256: sha(singleBuf),
-    appSha256: sha(Buffer.from(app, 'utf8')),
-    scripts,
-    vendor,
-  }, null, 2) + '\n';
-
   return {
     outputs: {
       'app.js': app,
       'selftest.html': testHtml,
       'office-toolbox-offline.html': single,
-      'version.json': versionJson,
     },
-    version,
-    vendor,
   };
 }
 
@@ -174,7 +117,7 @@ function writeIfChanged(rel, content) {
 
 function main() {
   const check = process.argv.includes('--check');
-  const { outputs, version } = compute();
+  const { outputs } = compute();
   let drift = 0;
   for (const name of OUTPUTS) {
     const file = path.join(ROOT, name);
@@ -192,9 +135,9 @@ function main() {
       console.error(`\n产物与源码不一致（${drift} 个），请运行: node build_single.js`);
       process.exit(1);
     }
-    console.log(`\n一致性校验通过，版本 ${version}`);
+    console.log('\n一致性校验通过');
   } else {
-    console.log(`\n构建完成，版本 ${version}（内容哈希，未变更时不会触发客户端更新）`);
+    console.log('\n构建完成');
   }
 }
 

@@ -2,10 +2,8 @@
   "name": "office-toolbox",
   "version": "1.0.0",
   "private": true,
-  "description": "纯本地离线运行的办公文件工具箱：79 项 PDF / 图片 / Office 处理工具与票据识别工作台",
+  "description": "纯本地离线运行的办公文件工具箱：79 项 PDF / 图片 / Office 处理工具与票据工作台",
   "scripts": {
-    "start": "node server.js",
-    "serve": "node server.js --no-watch",
     "build": "node build_single.js",
     "verify": "node verify.js",
     "check": "node build_single.js --check && node verify.js",

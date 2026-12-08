@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>办公文件工具箱 - 离线 PDF 与图片处理</title>
   <link rel="icon" href="data:,">
-  <meta name="description" content="纯本地离线运行的办公文件工具箱：PDF 合并拆分、水印页码、压缩转换、安全净化、文档对比、图片处理等 79 项常用功能，并提供票据识别工作台，零文件上传保障隐私。">
+  <meta name="description" content="纯本地离线运行的办公文件工具箱：PDF 合并拆分、水印页码、压缩转换、安全净化、文档对比、图片处理等 79 项常用功能，并提供票据工作台，零文件上传保障隐私。">
   <script>
     (function () {
       try {
@@ -21,6 +21,7 @@
   <script src="./lib/pdf-lib.min.js"></script>
   <script src="./lib/jszip.min.js"></script>
   <script src="./lib/jsqr.js"></script>
+  <script src="./lib/xlsx.full.min.js"></script>
 </head>
 <body>
 
@@ -40,8 +41,8 @@
           <a href="#/home" data-cat="all" class="active">全部工具</a>
           <a href="#/home" data-cat="pdf">PDF 处理</a>
           <a href="#/home" data-cat="img">图片工具</a>
+          <a href="#/bill/bank" data-cat="bill">票据</a>
         </div>
-        <a href="#/bill/bank" data-cat="bill" class="module-link" aria-label="打开票据识别工作台">票据识别</a>
       </nav>
       <div class="search-box" id="searchBox" role="search">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -83,8 +84,8 @@
             <button type="button" class="cat-chip active" data-cat="all" aria-label="全部工具">全部</button>
             <button type="button" class="cat-chip" data-cat="pdf" aria-label="PDF 处理">PDF</button>
             <button type="button" class="cat-chip" data-cat="img" aria-label="图片工具">图片</button>
+            <button type="button" class="cat-chip" data-cat="bill" aria-label="票据">票据</button>
           </div>
-          <button type="button" class="cat-chip cat-chip-module" data-cat="bill" aria-label="票据识别">票据</button>
         </nav>
 
         <!-- 最近使用 -->
@@ -122,30 +123,6 @@
             <button type="button" class="empty-state-chip" data-suggest="图片">图片</button>
           </div>
         </div>
-
-        <!-- LAN Deployment Card (shown only when accessed over http/https) -->
-        <section class="card deploy-card" id="deploySection" style="display: none;" tabindex="-1" aria-label="一键安装到本机">
-          <div class="deploy-header">
-            <h3 class="deploy-title">一键安装到本机 · 离线使用</h3>
-            <span class="deploy-version" id="deployVersionLabel">服务器版本：检测中...</span>
-          </div>
-          <p class="deploy-desc">下载并运行 <code>install.bat</code>，即可安装到本机离线使用。</p>
-          <div class="deploy-features" aria-label="安装程序能力">
-            <div class="deploy-feature"><strong>一键安装</strong><span>下载后双击即可</span></div>
-            <div class="deploy-feature"><strong>离线可用</strong><span>装好后无需联网</span></div>
-            <div class="deploy-feature"><strong>自动更新</strong><span>联网时后台更新</span></div>
-          </div>
-          <details class="deploy-details">
-            <summary>安装说明</summary>
-            <p>下载后双击 install.bat，按提示完成即可。</p>
-          </details>
-          <div class="deploy-actions">
-            <button type="button" class="btn btn-primary" id="deployDetectBtn">检测并打开 / 安装本地版</button>
-            <button type="button" class="btn btn-secondary" id="deployDownloadBtn">仅下载安装程序 install.bat</button>
-          </div>
-          <p class="deploy-status" id="deployStatus">点击上方按钮检测或安装本地版。</p>
-        </section>
-
 
       </div>
 
@@ -246,17 +223,14 @@
 
       </div>
 
-    </div>
-  </main>
-
-  <!-- ============ 票据识别工作台（按原项目四页 UI 迁移） ============ -->
+  <!-- ============ 票据工作台（工具箱页面内容） ============ -->
   <div id="billAppView" class="bill-app" hidden>
     <aside class="bill-sidebar" aria-label="票据工作台导航">
-      <div class="bill-brand">
+      <div class="bill-brand" hidden>
         <div class="bill-brand-mark" aria-hidden="true">
           <svg class="icon" viewBox="0 0 24 24"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"></path><line x1="9" y1="7" x2="15" y2="7"></line><line x1="9" y1="11" x2="15" y2="11"></line></svg>
         </div>
-        <div class="bill-brand-text"><strong>票据识别工具</strong><span>离线 Web 版</span></div>
+        <div class="bill-brand-text"><strong>票据工具</strong><span>离线 Web 版</span></div>
       </div>
       <nav class="bill-nav" aria-label="票据功能">
         <button class="bill-nav-item active" data-bill-page="bank" type="button" title="银行回单" aria-label="银行回单">
@@ -271,6 +245,10 @@
           <span class="bill-nav-icon"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line><line x1="9" y1="10" x2="9" y2="20"></line></svg></span>
           <span class="bill-nav-item-label">发票管理</span>
         </button>
+        <button class="bill-nav-item" data-bill-page="compare" type="button" title="三方对比" aria-label="三方对比">
+          <span class="bill-nav-icon"><svg class="icon" viewBox="0 0 24 24"><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"></path><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><line x1="12" y1="2" x2="12" y2="22"></line></svg></span>
+          <span class="bill-nav-item-label">三方对比</span>
+        </button>
       </nav>
       <div class="bill-sidebar-divider"></div>
       <nav class="bill-nav" aria-label="系统">
@@ -279,13 +257,14 @@
           <span class="bill-nav-item-label">系统设置</span>
         </button>
       </nav>
-      <div class="bill-sidebar-footer">
+      <div class="bill-sidebar-footer" hidden>
+        <button id="bill-back-btn" class="bill-btn bill-btn-ghost bill-btn-sm" type="button">返回工具箱</button>
         <button id="bill-config-chip" class="bill-config-chip" type="button" title="识别设置">● 本地模式</button>
       </div>
     </aside>
 
     <main class="bill-main">
-      <header class="bill-topbar">
+      <header class="bill-topbar" hidden>
         <div>
           <h1 id="bill-page-title" tabindex="-1">银行回单识别</h1>
           <p id="bill-page-subtitle">批量识别，自动汇总金额</p>
@@ -295,7 +274,6 @@
             <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
             <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
           </button>
-          <button id="bill-back-btn" class="bill-btn bill-btn-ghost bill-btn-sm" type="button">返回工具箱</button>
         </div>
       </header>
 
@@ -399,9 +377,7 @@
               <div>
                 <span class="bill-step-label">步骤 1</span>
                 <h2>选择并识别发票</h2>
-                <p>文件仅在本机处理，不会上传。</p>
               </div>
-              <div class="bill-privacy-badge">本地处理</div>
             </div>
             <div class="bill-row bill-folder-row">
               <div class="bill-folder-path" id="bill-invoice-folder-path">尚未选择发票文件夹</div>
@@ -422,7 +398,6 @@
             <div class="bill-action-status-block">
               <span class="bill-status-text" id="bill-invoice-status" role="status" aria-live="polite">请选择发票文件夹</span>
               <div class="bill-progress bill-status-progress" id="bill-invoice-progress"><div id="bill-invoice-progress-fill"></div></div>
-              <p class="bill-ocr-source" id="bill-invoice-ocr-source">本机识别</p>
             </div>
           </div>
 
@@ -522,6 +497,96 @@
           </details>
         </section>
 
+        <!-- 三方对比 -->
+        <section id="bill-page-compare" class="bill-page">
+          <div class="bill-panel bill-compare-panel">
+            <div class="bill-compare-uploads">
+              <label class="bill-compare-upload" data-compare-kind="tax">
+                <span class="bill-compare-kind">税务局 Excel <span class="bill-required" aria-label="必填">*</span></span>
+                <input type="file" id="bill-compare-tax" accept=".xlsx,.xlsm,.xls" hidden>
+                <span class="bill-compare-controls">
+                  <span class="bill-compare-pick" id="bill-compare-tax-pick">选择文件</span>
+                  <span class="bill-compare-file" id="bill-compare-tax-file" hidden>
+                    <span class="bill-compare-file-name" id="bill-compare-tax-file-name"></span>
+                    <button class="bill-chip-x" type="button" id="bill-compare-tax-remove" aria-label="移除已选文件" title="移除">×</button>
+                  </span>
+                </span>
+              </label>
+              <label class="bill-compare-upload" data-compare-kind="k3">
+                <span class="bill-compare-kind">K3 Excel <span class="bill-required" aria-label="必填">*</span></span>
+                <input type="file" id="bill-compare-k3" accept=".xlsx,.xlsm,.xls" hidden>
+                <span class="bill-compare-controls">
+                  <span class="bill-compare-pick" id="bill-compare-k3-pick">选择文件</span>
+                  <span class="bill-compare-file" id="bill-compare-k3-file" hidden>
+                    <span class="bill-compare-file-name" id="bill-compare-k3-file-name"></span>
+                    <button class="bill-chip-x" type="button" id="bill-compare-k3-remove" aria-label="移除已选文件" title="移除">×</button>
+                  </span>
+                </span>
+              </label>
+              <label class="bill-compare-upload" data-compare-kind="hbs">
+                <span class="bill-compare-kind">HBS Excel</span>
+                <input type="file" id="bill-compare-hbs" accept=".xlsx,.xlsm,.xls" hidden>
+                <span class="bill-compare-controls">
+                  <span class="bill-compare-pick" id="bill-compare-hbs-pick">选择文件</span>
+                  <span class="bill-compare-file" id="bill-compare-hbs-file" hidden>
+                    <span class="bill-compare-file-name" id="bill-compare-hbs-file-name"></span>
+                    <button class="bill-chip-x" type="button" id="bill-compare-hbs-remove" aria-label="移除已选文件" title="移除">×</button>
+                  </span>
+                </span>
+              </label>
+            </div>
+            <div class="bill-row bill-action-row">
+              <div class="bill-action-group">
+                <button id="bill-compare-run" class="bill-btn bill-btn-primary" type="button" disabled>开始核对</button>
+                <button id="bill-compare-clear" class="bill-btn bill-btn-ghost" type="button" disabled>清空</button>
+                <button id="bill-compare-export" class="bill-btn bill-btn-ghost" type="button" disabled>导出差异</button>
+              </div>
+            </div>
+            <div class="bill-table-hint bill-compare-status" id="bill-compare-status">请选择 税务局、K3 文件</div>
+            <div id="bill-compare-notice" class="bill-sort-notice" hidden>
+              <span class="bill-sort-notice-icon">i</span><span id="bill-compare-notice-text"></span>
+            </div>
+          </div>
+
+          <div class="bill-table-panel">
+            <div class="bill-table-heading">
+              <div>
+                <h2>差异明细</h2>
+              </div>
+              <div class="bill-table-actions bill-compare-heading-actions">
+                <select id="bill-compare-filter" class="bill-input bill-small" aria-label="按问题类型筛选">
+                  <option value="all">全部问题</option>
+                  <option value="missing">发票缺失</option>
+                  <option value="extra">发票多出</option>
+                  <option value="amount">不含税金额不一致</option>
+                  <option value="tax">税额不一致</option>
+                  <option value="total">价税合计不一致</option>
+                  <option value="quantity,price,rate">数量/单价/税率不一致</option>
+                  <option value="discount">折扣金额不一致</option>
+                </select>
+                <span class="bill-table-hint" id="bill-compare-summary">尚未核对</span>
+              </div>
+            </div>
+            <div class="bill-table-wrap" hidden>
+              <table class="bill-data-table bill-compare-table" id="bill-compare-table">
+                <thead><tr>
+                  <th data-sort-key="index" tabindex="0" aria-sort="none">序号</th>
+                  <th data-sort-key="number" tabindex="0" aria-sort="none">发票号码</th>
+                  <th data-sort-key="buyer" tabindex="0" aria-sort="none">购买方名称</th>
+                  <th data-sort-key="date" tabindex="0" aria-sort="none">开票日期</th>
+                  <th data-sort-key="amount" tabindex="0" aria-sort="none">不含税金额</th>
+                  <th data-sort-key="tax" tabindex="0" aria-sort="none">税额</th>
+                  <th data-sort-key="total" tabindex="0" aria-sort="none">价税合计</th>
+                  <th data-sort-key="discount" tabindex="0" aria-sort="none">折扣额</th>
+                  <th data-sort-key="problem" tabindex="0" aria-sort="none">问题</th>
+                </tr></thead>
+                <tbody id="bill-compare-diff-body"></tbody>
+              </table>
+            </div>
+            <div id="bill-compare-empty" class="bill-empty-state">选择文件并开始核对后，这里会显示差异明细</div>
+          </div>
+        </section>
+
         <!-- 系统设置 -->
         <section id="bill-page-settings" class="bill-page">
           <div class="bill-panel bill-settings-panel">
@@ -530,7 +595,6 @@
                 <h2>识别与界面设置</h2>
                 <p>默认在本机处理。</p>
               </div>
-              <div class="bill-privacy-badge">不会上传文件</div>
             </div>
 
             <section class="bill-settings-section">
@@ -594,6 +658,9 @@
     </div>
   </div>
 
+    </div>
+  </main>
+
   <!-- 文件内容预览弹层（图片大图 / PDF 逐页） -->
   <div class="lightbox-modal" id="lightboxModal" role="dialog" aria-modal="true" aria-hidden="true">
     <div class="lightbox-content">
@@ -633,252 +700,5 @@
   <script src="./app.js"></script>
   <script src="./selftest.js"></script>
 
-  <!-- LAN Deployment Logic (active only when served over http/https) -->
-  <script>
-    (function () {
-      'use strict';
-      var deploySection = document.getElementById('deploySection');
-      var deployVersionLabel = document.getElementById('deployVersionLabel');
-      var deployDetectBtn = document.getElementById('deployDetectBtn');
-      var deployDownloadBtn = document.getElementById('deployDownloadBtn');
-      var deployStatus = document.getElementById('deployStatus');
-      if (!deploySection) return;
-
-      deploySection.style.display = '';
-
-      var PROMPT_KEY = 'officetoolbox.installPrompt';
-      function getDecision() {
-        try { return localStorage.getItem(PROMPT_KEY) || ''; } catch (e) { return ''; }
-      }
-      function setDecision(value) {
-        try { localStorage.setItem(PROMPT_KEY, value); } catch (e) { /* 存储不可用时仅本次会话有效 */ }
-      }
-
-      // 顶部常驻入口由本脚本注入；离线单文件版移除本脚本后不会出现无效按钮。
-      var headerActions = document.querySelector('.header-actions');
-      var headerInstallBtn = document.createElement('button');
-      headerInstallBtn.type = 'button';
-      headerInstallBtn.id = 'headerInstallBtn';
-      headerInstallBtn.className = 'btn-install';
-      headerInstallBtn.title = '安装到本机，离线使用';
-      headerInstallBtn.setAttribute('aria-label', '安装到本机，离线使用');
-      headerInstallBtn.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M4 17v3h16v-3"></path></svg><span class="btn-install-label">安装到本机</span>';
-      if (headerActions) headerActions.insertBefore(headerInstallBtn, headerActions.firstChild);
-      headerInstallBtn.addEventListener('click', openInstallPrompt);
-
-      function showDeployCard() {
-        var details = deploySection.querySelector('.deploy-details');
-        if (details) details.open = true;
-        deploySection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        deploySection.classList.add('is-highlighted');
-        try { deploySection.focus({ preventScroll: true }); } catch (e) { }
-        setTimeout(function () { deploySection.classList.remove('is-highlighted'); }, 1800);
-      }
-
-      // 首次安装必须先询问，任何自动流程都不得直接下载安装程序。
-      var installPrompt = null;
-      var lastFocused = null;
-
-      function openInstallPrompt() {
-        if (!installPrompt) { showDeployCard(); return; }
-        lastFocused = document.activeElement;
-        installPrompt.hidden = false;
-        var confirmBtn = document.getElementById('installPromptConfirm');
-        if (confirmBtn) confirmBtn.focus({ preventScroll: true });
-      }
-
-      function closeInstallPrompt() {
-        if (!installPrompt || installPrompt.hidden) return;
-        setDecision(getDecision() || 'later');
-        installPrompt.hidden = true;
-        if (lastFocused && lastFocused.focus) lastFocused.focus({ preventScroll: true });
-      }
-
-      function buildInstallPrompt() {
-        var wrap = document.createElement('div');
-        wrap.className = 'install-prompt';
-        wrap.id = 'installPrompt';
-        wrap.setAttribute('role', 'dialog');
-        wrap.setAttribute('aria-modal', 'true');
-        wrap.setAttribute('aria-labelledby', 'installPromptTitle');
-        wrap.hidden = true;
-        wrap.innerHTML = [
-          '<div class="install-prompt-backdrop" data-prompt-close="1"></div>',
-          '<div class="install-prompt-card">',
-          '<button type="button" class="install-prompt-close" data-prompt-close="1" aria-label="关闭询问">×</button>',
-          '<h3 id="installPromptTitle">要安装到本机吗？</h3>',
-          '<p class="install-prompt-desc">下载并运行 install.bat，即可安装到本机离线使用。</p>',
-          '<p class="install-prompt-status" id="installPromptStatus" role="status" hidden></p>',
-          '<div class="install-prompt-actions">',
-          '<button type="button" class="btn btn-ghost" id="installPromptLater">暂不安装</button>',
-          '<button type="button" class="btn btn-secondary" id="installPromptOpenLocal">已安装，直接打开</button>',
-          '<button type="button" class="btn btn-primary" id="installPromptConfirm">下载安装程序</button>',
-          '</div>',
-          '<button type="button" class="install-prompt-link" id="installPromptDetails">查看安装说明</button>',
-          '</div>'
-        ].join('');
-        document.body.appendChild(wrap);
-        return wrap;
-      }
-
-      // 以 file:// 打开时仍展示功能说明，但明确提示需要局域网服务。
-      if (location.protocol !== 'http:' && location.protocol !== 'https:') {
-        deployVersionLabel.textContent = '当前为本地文件方式打开';
-        deployDetectBtn.disabled = true;
-        deployDownloadBtn.disabled = true;
-        deployStatus.textContent = '请用服务器地址访问本页后再安装。';
-        return;
-      }
-
-      fetch('./version.json?t=' + Date.now())
-        .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
-        .then(function (v) {
-          var day = v.updated ? String(v.updated).slice(0, 10) : '';
-          deployVersionLabel.textContent = day ? ('服务器版本：' + day) : '服务器版本：已连接';
-        })
-        .catch(function () {
-          deployVersionLabel.textContent = '服务器版本：无法获取';
-        });
-
-      function downloadInstaller() {
-        return fetch('./install.bat?t=' + Date.now())
-          .then(function (r) {
-            if (!r.ok) throw new Error('install.bat not found');
-            return r.text();
-          })
-          .then(function (text) {
-            var bat = text.split('http://REPLACE_ME:8000').join(location.origin);
-            var blob = new Blob([bat], { type: 'text/plain;charset=utf-8' });
-            var a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = 'install.bat';
-            document.body.appendChild(a);
-            a.click();
-            setTimeout(function () {
-              URL.revokeObjectURL(a.href);
-              a.remove();
-            }, 1000);
-          });
-      }
-
-      function probeLocalApp(onResult) {
-        var done = false;
-        var frames = [];
-        var finish = function (launched) {
-          if (done) return;
-          done = true;
-          window.removeEventListener('blur', onBlur);
-          frames.forEach(function (frame) {
-            if (frame.parentNode) frame.parentNode.removeChild(frame);
-          });
-          onResult(launched);
-        };
-        var onBlur = function () { finish(true); };
-        window.addEventListener('blur', onBlur);
-        // 旧版安装注册的是 pdf2png://，同时探测两种协议可兼容此前安装的客户端。
-        ['officetoolbox://open', 'pdf2png://open'].forEach(function (url) {
-          var frame = document.createElement('iframe');
-          frame.style.display = 'none';
-          frame.src = url;
-          document.body.appendChild(frame);
-          frames.push(frame);
-        });
-        setTimeout(function () { finish(false); }, 1500);
-      }
-
-      installPrompt = buildInstallPrompt();
-      var promptStatus = document.getElementById('installPromptStatus');
-      var promptLaterBtn = document.getElementById('installPromptLater');
-      var promptConfirmBtn = document.getElementById('installPromptConfirm');
-      var promptOpenLocalBtn = document.getElementById('installPromptOpenLocal');
-
-      function setPromptStatus(text, isError) {
-        promptStatus.textContent = text;
-        promptStatus.hidden = false;
-        promptStatus.className = 'install-prompt-status' + (isError ? ' is-error' : '');
-      }
-
-      function runInstall() {
-        setDecision('accepted');
-        setPromptStatus('正在下载…');
-        downloadInstaller().then(function () {
-          var msg = '已下载 install.bat，双击运行即可。';
-          setPromptStatus(msg);
-          deployStatus.textContent = msg;
-          promptConfirmBtn.textContent = '重新下载安装程序';
-          promptLaterBtn.textContent = '关闭';
-        }).catch(function () {
-          var err = '下载失败，请稍后重试。';
-          setPromptStatus(err, true);
-          deployStatus.textContent = err;
-        });
-      }
-
-      promptConfirmBtn.addEventListener('click', runInstall);
-      promptLaterBtn.addEventListener('click', function () {
-        closeInstallPrompt();
-        deployStatus.textContent = '已暂不安装，可从右上角重新打开。';
-      });
-      promptOpenLocalBtn.addEventListener('click', function () {
-        setPromptStatus('正在检测…');
-        probeLocalApp(function (launched) {
-          if (launched) {
-            setDecision('installed');
-            installPrompt.hidden = true;
-            deployStatus.textContent = '已打开本地版。';
-          } else {
-            setPromptStatus('未检测到本地版，请先安装。', true);
-          }
-        });
-      });
-      document.getElementById('installPromptDetails').addEventListener('click', function () {
-        closeInstallPrompt();
-        showDeployCard();
-      });
-      installPrompt.addEventListener('click', function (e) {
-        if (e.target && e.target.getAttribute('data-prompt-close')) closeInstallPrompt();
-      });
-      document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && !installPrompt.hidden) closeInstallPrompt();
-      });
-
-      deployDetectBtn.addEventListener('click', function () {
-        deployDetectBtn.disabled = true;
-        deployDownloadBtn.disabled = true;
-        deployStatus.textContent = '正在检测…';
-        probeLocalApp(function (launched) {
-          deployDetectBtn.disabled = false;
-          deployDownloadBtn.disabled = false;
-          if (launched) {
-            setDecision('installed');
-            deployStatus.textContent = '已打开本地版。';
-          } else {
-            deployStatus.textContent = '未检测到本地版，请确认是否安装。';
-            openInstallPrompt();
-          }
-        });
-      });
-
-      deployDownloadBtn.addEventListener('click', function () {
-        setDecision('accepted');
-        deployStatus.textContent = '正在下载…';
-        downloadInstaller().then(function () {
-          deployStatus.textContent = '已下载 install.bat，双击运行即可。';
-        }).catch(function () {
-          deployStatus.textContent = '下载失败，请稍后重试。';
-        });
-      });
-
-      // 本机（localhost / 回环地址）就是源码运行所在机器，无需再引导安装离线版；
-      // 局域网其它设备首次访问仍弹窗询问，右上角手动入口也始终可用。
-      var isLoopback = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(location.hostname);
-      // 首次访问只弹窗询问，绝不自动下载；用户做出选择后不再重复打扰。
-      if (!isLoopback && !getDecision() && !window.__ENABLE_TEST_HOOKS__ && !navigator.webdriver) {
-        setTimeout(function () {
-          if (!getDecision() && installPrompt.hidden) openInstallPrompt();
-        }, 900);
-      }
-    })();
-  </script>
 </body>
 </html>

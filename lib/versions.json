@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "note": "第三方库以 vendored 快照形式随源码分发。升级时必须同时更新 sha256 并重新运行 node build_single.js + node verify.js；version.json 会同步记录同一组哈希。",
+  "note": "第三方库以 vendored 快照形式随源码分发。升级时必须同时更新 sha256 并重新运行 node build_single.js + node verify.js。",
   "files": {
     "pdf.min.js": {
       "package": "pdfjs-dist",
@@ -32,6 +32,13 @@
       "source": "https://unpkg.com/jsqr@1.4.0/dist/jsQR.js",
       "license": "Apache-2.0",
       "sha256": "41bf89032745a130ea8a434464c92b8e7afa1c6eaf6f2600a9a35040ad4e7bd4"
+    },
+    "xlsx.full.min.js": {
+      "package": "xlsx",
+      "version": "0.18.5",
+      "source": "https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js",
+      "license": "Apache-2.0",
+      "sha256": "c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99"
     }
   }
 }

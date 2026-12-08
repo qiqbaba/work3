@@ -7,7 +7,7 @@
 
   /* 旧版以 pdf2png.* 存储置顶、票据配置等数据；改名后一次性迁移，旧键保留以兼容回退。 */
   (function migrateLegacyKeys() {
-    var names = ['pinned', 'recent', 'fileViewMode', 'billConfig', 'billCache.v1', 'installPrompt'];
+    var names = ['pinned', 'recent', 'fileViewMode', 'billConfig', 'billCache.v1'];
     try {
       names.forEach(function (name) {
         var oldKey = 'pdf2png.' + name;

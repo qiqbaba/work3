@@ -22,7 +22,7 @@ jobs:
       - name: 安装 Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: 浏览器自检（129 项）
+      - name: 浏览器自检
         run: npm test
 
       - name: 源码版与离线单文件版冒烟

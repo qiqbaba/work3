@@ -1923,39 +1923,6 @@
     s.value = ''; s.dispatchEvent(new Event('input'));
     el('headerNav').querySelector('[data-cat="all"]').click();
   });
-  t('部署: version.json 完整性与 install.bat 占位符可用', async () => {
-    const v = await (await fetch('./version.json?t=' + Date.now())).json();
-    assert(v.schemaVersion === 2, '版本清单结构版本');
-    assert(/^v[0-9a-f]{16}$/.test(v.version), '版本号应为产物内容哈希: ' + v.version);
-    assert(/^[0-9a-f]{64}$/.test(v.sha256) && v.size > 0, '应包含产物 sha256 与 size');
-    assert(v.scripts && /^[0-9a-f]{64}$/.test(v.scripts['update.ps1']), '应包含安装/更新脚本哈希');
-    assert(v.vendor && Object.keys(v.vendor).length === 5, '应记录 5 个第三方库哈希');
-    assert(v.updated && !Number.isNaN(Date.parse(v.updated)), '更新时间应为合法 ISO 时间');
-    assert(v.file === 'office-toolbox-offline.html', '分发文件名');
-    const bat = await (await fetch('./install.bat?t=' + Date.now())).text();
-    assert(bat.includes('http://REPLACE_ME:8000'), '安装脚本应保留服务器地址占位符');
-  });
-  t('部署: 网页提供可见的一键安装入口与 install.bat 功能说明', () => {
-    const card = $('deploySection');
-    assert(card, '缺少局域网部署卡片');
-    assert(card.style.display !== 'none', '部署卡片未展示');
-    assert($('headerInstallBtn'), '顶部缺少安装入口');
-    assert(card.textContent.includes('install.bat'), '卡片未说明 install.bat');
-    assert(card.querySelector('.deploy-features'), '缺少安装能力说明');
-    assert(card.querySelector('.deploy-details'), '缺少安装流程说明');
-  });
-  t('部署: 首次安装需弹窗确认，未确认前不自动下载', () => {
-    const dlg = $('installPrompt');
-    assert(dlg, '缺少安装确认框');
-    assert(dlg.hidden, '自动化环境不应自动弹出确认框');
-    $('headerInstallBtn').click();
-    assert(!dlg.hidden, '点击安装入口后未弹出确认框');
-    assert($('installPromptConfirm') && $('installPromptLater'), '确认框缺少选择按钮');
-    $('installPromptLater').click();
-    assert(dlg.hidden, '选择暂不安装后未关闭确认框');
-    eq(localStorage.getItem('officetoolbox.installPrompt'), 'later', '未记住用户首次选择');
-  });
-
   /* ---------- 票据 / 发票复刻功能专项测试 ---------- */
   const INV_N1 = '26932000001715031706';
   const INV_N2 = '26932000001649024626';
@@ -2142,16 +2109,16 @@
     await T.billApp.recognizeBills('acceptance');
     eq(T.billApp.state.bills.acceptance.results[0].amount, 1680, '承兑汇票金额按分换算');
   });
-  t('票据工作台: 导航直接进入 / 四页切换 / 返回工具箱', () => {
+  t('票据工作台: 导航直接进入 / 五页切换 / 返回工具箱', () => {
     resetSearch();
-    eq(el('headerNav').querySelector('[data-cat="bill"]').textContent.trim(), '票据识别', '导航名称');
-    eq(T.TOOLS.filter(t => t.cat === 'bill').length, 0, '票据识别不再注册工具卡片');
+    eq(el('headerNav').querySelector('[data-cat="bill"]').textContent.trim(), '票据', '导航名称');
+    eq(T.TOOLS.filter(t => t.cat === 'bill').length, 0, '票据不再注册工具卡片');
     el('headerNav').querySelector('[data-cat="bill"]').click();
     eq(document.body.classList.contains('bill-app-active'), true, '点击导航直接进入工作台');
     eq(el('homeView').hidden, true, '首页隐藏');
     eq(document.getElementById('billAppView').hidden, false, '工作台可见');
     eq(document.getElementById('bill-page-title').textContent, '银行回单识别', '默认打开银行回单');
-    for (const page of ['acceptance', 'invoice', 'settings', 'bank']) {
+    for (const page of ['acceptance', 'invoice', 'compare', 'settings', 'bank']) {
       document.querySelector(`.bill-nav-item[data-bill-page="${page}"]`).click();
       eq(document.getElementById('bill-page-' + page).classList.contains('active'), true, page + ' 页激活');
     }
