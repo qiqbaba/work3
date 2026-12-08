@@ -918,6 +918,7 @@
   t('UI: 置顶拖动排序', () => {
     while (el('pinnedRow').querySelector('.quick-unpin')) el('pinnedRow').querySelector('.quick-unpin').click();
     resetSearch();
+    window.scrollTo(0, 0);
     const pinByName = name => {
       const c = Array.from(el('toolGrid').querySelectorAll('.tool-card')).find(x => x.querySelector('.tool-name').textContent === name);
       c.querySelector('.card-pin').click();
@@ -927,13 +928,17 @@
     let names = () => Array.from(el('pinnedRow').querySelectorAll('.quick-name')).map(n => n.textContent);
     arrEq(names(), ['PDF 合并', 'PDF 拆分'], '初始置顶顺序');
     const items = el('pinnedRow').querySelectorAll('.quick-card');
-    const dt = new DataTransfer();
-    const ev1 = new Event('dragstart', { bubbles: true });
-    Object.defineProperty(ev1, 'dataTransfer', { value: dt });
-    items[0].dispatchEvent(ev1);
-    const ev2 = new Event('drop', { bubbles: true });
-    Object.defineProperty(ev2, 'dataTransfer', { value: dt });
-    items[1].dispatchEvent(ev2);
+    const from = items[0];
+    const to = items[1];
+    const a = from.getBoundingClientRect();
+    const b = to.getBoundingClientRect();
+    const fire = (node, type, x, y) => node.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', isPrimary: true,
+      button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+    }));
+    fire(from, 'pointerdown', a.left + 8, a.top + a.height / 2);
+    fire(document, 'pointermove', b.right - 4, b.top + b.height / 2);
+    fire(document, 'pointerup', b.right - 4, b.top + b.height / 2);
     arrEq(names(), ['PDF 拆分', 'PDF 合并'], '拖动后顺序');
     eq(JSON.parse(localStorage.getItem('officetoolbox.pinned')).length, 2, '顺序已持久化');
     while (el('pinnedRow').querySelector('.quick-unpin')) el('pinnedRow').querySelector('.quick-unpin').click();
@@ -2422,6 +2427,46 @@
     eq(document.body.classList.contains('bill-app-active'), false, '返回工具箱');
     eq(el('homeView').hidden, false, '首页恢复显示');
     eq(el('headerNav').querySelector('[data-cat="all"]').classList.contains('active'), true, '返回后恢复全部工具高亮');
+  });
+
+  t('票据: 四个功能进入最近使用与置顶区', () => {
+    el('recentClearBtn').click();
+    while (el('pinnedRow').querySelector('.quick-unpin')) el('pinnedRow').querySelector('.quick-unpin').click();
+    resetSearch();
+    el('headerNav').querySelector('[data-cat="bill"]').click();
+    const billPins = Array.from(document.querySelectorAll('[data-bill-pin]'));
+    eq(billPins.length, 4, '四个票据功能均提供置顶按钮');
+    for (const page of ['bank', 'acceptance', 'invoice', 'compare']) {
+      document.querySelector(`.bill-nav-item[data-bill-page="${page}"]`).click();
+    }
+    arrEq(JSON.parse(localStorage.getItem('officetoolbox.recent')),
+      ['bill-compare', 'bill-invoice', 'bill-acceptance', 'bill-bank'], '最近使用记录四个票据功能');
+
+    el('headerNav').querySelector('[data-cat="all"]').click();
+    eq(el('recentSection').hidden, false, '最近使用区显示票据功能');
+    const recentNames = () => Array.from(el('recentRow').querySelectorAll('.quick-name')).map(n => n.textContent);
+    arrEq(recentNames(), ['三方对比', '发票管理', '承兑汇票', '银行回单'], '最近使用卡片名称');
+
+    el('recentRow').querySelector('.quick-open').click();
+    eq(document.body.classList.contains('bill-app-active'), true, '点击最近使用卡片进入票据工作台');
+    eq(document.getElementById('bill-page-compare').classList.contains('active'), true, '最近使用打开对应页');
+
+    const comparePin = document.querySelector('[data-bill-pin="bill-compare"]');
+    comparePin.click();
+    arrEq(JSON.parse(localStorage.getItem('officetoolbox.pinned')), ['bill-compare'], '侧栏置顶已持久化');
+    eq(comparePin.getAttribute('aria-pressed'), 'true', '侧栏图钉显示置顶态');
+
+    el('headerNav').querySelector('[data-cat="all"]').click();
+    eq(el('pinnedSection').hidden, false, '置顶区显示票据功能');
+    eq(el('pinnedRow').querySelector('.quick-name').textContent, '三方对比', '置顶卡片名称');
+    el('pinnedRow').querySelector('.quick-open').click();
+    eq(document.getElementById('bill-page-compare').classList.contains('active'), true, '置顶层打开对应页');
+
+    document.getElementById('bill-back-btn').click();
+    el('pinnedRow').querySelector('.quick-unpin').click();
+    eq(el('pinnedSection').hidden, true, '取消置顶后隐藏');
+    el('recentClearBtn').click();
+    eq(el('recentSection').hidden, true, '清空最近使用后隐藏');
   });
 
   /* ---------- 回归：本轮修复的边界问题 ---------- */

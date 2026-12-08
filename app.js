@@ -8710,6 +8710,17 @@ ${rows}</body></html>`;
      7. 工具网格渲染 / 搜索 / 分类
      ============================================================ */
   /* ---- 最近使用 / 自定义置顶（localStorage 持久化，应用更新后保留） ---- */
+  /* 票据工作台的四个业务功能不属于工具网格，但与普通工具共用快捷区：
+     打开票据页面时记入最近使用，侧栏图钉可置顶。 */
+  const BILL_QUICK_TOOLS = [
+    { id: 'bill-bank', billPage: 'bank', name: '银行回单', desc: '批量识别银行回单，自动汇总金额', cat: 'bill', icon: 'receipt', keywords: '票据 银行 回单 识别' },
+    { id: 'bill-acceptance', billPage: 'acceptance', name: '承兑汇票', desc: '批量识别承兑汇票，提取票面信息', cat: 'bill', icon: 'scroll', keywords: '票据 承兑 汇票 识别' },
+    { id: 'bill-invoice', billPage: 'invoice', name: '发票管理', desc: '批量排序、重命名与合并发票', cat: 'bill', icon: 'tag', keywords: '票据 发票 排序 重命名 合并' },
+    { id: 'bill-compare', billPage: 'compare', name: '三方对比', desc: '税务局 / K3 / HBS 发票信息核对', cat: 'bill', icon: 'compare', keywords: '票据 发票 三方 对比 核对' },
+  ];
+  const QUICK_TOOLS = TOOLS.concat(BILL_QUICK_TOOLS);
+  function findQuickTool(id) { return QUICK_TOOLS.find(t => t.id === id); }
+
   const PINNED_KEY = 'officetoolbox.pinned';
   const RECENT_KEY = 'officetoolbox.recent';
   const RECENT_MAX = CONFIG.recentMax;
@@ -8721,13 +8732,13 @@ ${rows}</body></html>`;
   const catChips = $('catChips');
   const searchBox = $('searchBox');
   const searchClearBtn = $('searchClearBtn');
-  let dragPinnedIdx = -1;
+  let pinnedClickGuardUntil = 0;
 
   function loadIdList(key) {
     try {
       const arr = JSON.parse(localStorage.getItem(key) || '[]');
       // 过滤掉已不存在的工具 id，保证旧版本数据在更新后仍可用
-      return Array.isArray(arr) ? arr.filter(id => TOOLS.some(t => t.id === id)) : [];
+      return Array.isArray(arr) ? arr.filter(id => QUICK_TOOLS.some(t => t.id === id)) : [];
     } catch (e) { return []; }
   }
   function saveIdList(key, ids) {
@@ -8760,25 +8771,110 @@ ${rows}</body></html>`;
     renderQuickSections();
   }
 
-  function movePinned(id, delta) {
-    if (state.cat !== 'all' || state.keyword.trim()) {
-      showToast('请切换到“全部”并清空搜索。', 'info');
-      return;
+  /* 置顶卡片拖动排序：Pointer Events 同时覆盖鼠标、触摸与触控笔，
+     避免原生 HTML5 拖拽在按钮内部或触摸设备上不触发的问题。 */
+  const pinnedPlaceholder = document.createElement('div');
+  pinnedPlaceholder.className = 'quick-placeholder';
+
+  document.addEventListener('click', e => {
+    if (performance.now() < pinnedClickGuardUntil) {
+      e.stopPropagation();
+      e.preventDefault();
     }
-    const from = pinnedIds.indexOf(id);
-    const to = from + delta;
-    if (from < 0 || to < 0 || to >= pinnedIds.length) return;
-    const moved = pinnedIds.splice(from, 1)[0];
-    pinnedIds.splice(to, 0, moved);
-    saveIdList(PINNED_KEY, pinnedIds);
-    renderQuickSections();
-    const card = Array.from(pinnedRow.querySelectorAll('.quick-card')).find(item => item.dataset.id === id);
-    const target = card && card.querySelector(`[data-move-dir="${delta}"]`);
-    if (target && !target.disabled) target.focus({ preventScroll: true });
-    else if (card) card.querySelector('.quick-open').focus({ preventScroll: true });
+  }, true);
+
+  function pinnedDropTarget(x, y, dragged) {
+    const stack = document.elementsFromPoint
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)];
+    for (const node of stack) {
+      if (!node || !node.closest) continue;
+      const card = node.closest('#pinnedRow .quick-card');
+      if (card && card !== dragged) return card;
+    }
+    return null;
   }
 
-  function makeQuickCard(t, idx, pinnedCard) {
+  function startPinnedDrag(card, event) {
+    pinnedClickGuardUntil = performance.now() + 250;
+    const rect = card.getBoundingClientRect();
+    pinnedPlaceholder.style.width = rect.width + 'px';
+    pinnedPlaceholder.style.height = rect.height + 'px';
+    pinnedRow.insertBefore(pinnedPlaceholder, card);
+    document.body.appendChild(card);
+    card.classList.add('dragging');
+    card.style.width = rect.width + 'px';
+    card.style.height = rect.height + 'px';
+    card.style.left = rect.left + 'px';
+    card.style.top = rect.top + 'px';
+    document.body.classList.add('quick-dragging');
+    return { left: event.clientX - rect.left, top: event.clientY - rect.top };
+  }
+
+  function movePinnedDrag(card, offset, event) {
+    card.style.left = (event.clientX - offset.left) + 'px';
+    card.style.top = (event.clientY - offset.top) + 'px';
+    const target = pinnedDropTarget(event.clientX, event.clientY, card);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const before = event.clientX < rect.left + rect.width / 2;
+    if (before) pinnedRow.insertBefore(pinnedPlaceholder, target);
+    else pinnedRow.insertBefore(pinnedPlaceholder, target.nextSibling);
+  }
+
+  function finishPinnedDrag(card) {
+    if (pinnedPlaceholder.parentNode) {
+      pinnedPlaceholder.parentNode.insertBefore(card, pinnedPlaceholder);
+    }
+    pinnedPlaceholder.remove();
+    card.classList.remove('dragging');
+    card.removeAttribute('style');
+    document.body.classList.remove('quick-dragging');
+    const ordered = Array.from(pinnedRow.querySelectorAll('.quick-card')).map(item => item.dataset.id);
+    if (ordered.length === pinnedIds.length) {
+      pinnedIds.splice(0, pinnedIds.length, ...ordered);
+      saveIdList(PINNED_KEY, pinnedIds);
+    }
+    renderQuickSections();
+    const moved = Array.from(pinnedRow.querySelectorAll('.quick-card')).find(item => item.dataset.id === card.dataset.id);
+    const open = moved && moved.querySelector('.quick-open');
+    if (open) open.focus({ preventScroll: true });
+  }
+
+  function enablePinnedDrag(card) {
+    card.classList.add('quick-draggable');
+    card.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      if (event.target.closest('.quick-unpin')) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let offset = null;
+      let moved = false;
+      const onMove = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        if (!moved) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+          moved = true;
+          try { card.setPointerCapture(ev.pointerId); } catch (e) { /* 合成事件下无活动指针 */ }
+          offset = startPinnedDrag(card, ev);
+        }
+        ev.preventDefault();
+        movePinnedDrag(card, offset, ev);
+      };
+      const onEnd = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onEnd);
+        document.removeEventListener('pointercancel', onEnd);
+        if (moved) finishPinnedDrag(card);
+      };
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onEnd);
+      document.addEventListener('pointercancel', onEnd);
+    });
+  }
+
+  function makeQuickCard(t, pinnedCard) {
     const el = document.createElement('div');
     el.className = 'quick-card';
     el.dataset.id = t.id;
@@ -8791,41 +8887,12 @@ ${rows}</body></html>`;
       <span class="tool-icon cat-${t.cat}"><svg class="icon" viewBox="0 0 24 24">${ICONS[t.icon] || ICONS.doc}</svg></span>
       <span class="quick-name">${escapeHtml(t.name)}</span>`;
     open.addEventListener('click', () => openTool(t.id));
-    if (pinnedCard) {
-      open.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
-      open.addEventListener('keydown', event => {
-        if (!event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
-        event.preventDefault();
-        movePinned(t.id, event.key === 'ArrowLeft' ? -1 : 1);
-      });
-    }
     el.appendChild(open);
     // 兼容外部/自动化对卡片本体的点击，但真实交互只由内部 button 承担。
     el.addEventListener('click', e => {
       if (!e.target.closest('.quick-open') && !e.target.closest('.quick-unpin')) openTool(t.id);
     });
     if (pinnedCard) {
-      const reorder = document.createElement('span');
-      reorder.className = 'quick-reorder';
-      [-1, 1].forEach(direction => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'quick-move';
-        button.dataset.moveDir = String(direction);
-        const filtered = state.cat !== 'all' || !!state.keyword.trim();
-        button.disabled = filtered || (direction < 0 ? idx <= 0 : idx >= pinnedIds.length - 1);
-        button.setAttribute('aria-label', `${direction < 0 ? '前移' : '后移'} ${t.name}`);
-        button.title = filtered
-          ? '切换为“全部”后可排序'
-          : `${direction < 0 ? '前移' : '后移'}（Alt + ${direction < 0 ? '←' : '→'}）`;
-        button.textContent = direction < 0 ? '←' : '→';
-        button.addEventListener('click', event => {
-          event.stopPropagation();
-          movePinned(t.id, direction);
-        });
-        reorder.appendChild(button);
-      });
-      el.appendChild(reorder);
       const unpin = document.createElement('button');
       unpin.type = 'button';
       unpin.className = 'quick-unpin';
@@ -8834,21 +8901,8 @@ ${rows}</body></html>`;
       unpin.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
       unpin.addEventListener('click', e => { e.stopPropagation(); togglePin(t.id); });
       el.appendChild(unpin);
-      el.draggable = state.cat === 'all' && !state.keyword.trim();
-      el.addEventListener('dragstart', () => { dragPinnedIdx = idx; el.classList.add('dragging'); });
-      el.addEventListener('dragend', () => { dragPinnedIdx = -1; el.classList.remove('dragging'); });
-      el.addEventListener('dragover', e => { e.preventDefault(); });
-      el.addEventListener('drop', e => {
-        e.preventDefault();
-        if (dragPinnedIdx < 0 || dragPinnedIdx === idx) return;
-        const moved = pinnedIds.splice(dragPinnedIdx, 1)[0];
-        pinnedIds.splice(idx, 0, moved);
-        saveIdList(PINNED_KEY, pinnedIds);
-        renderQuickSections();
-        const card = Array.from(pinnedRow.querySelectorAll('.quick-card')).find(item => item.dataset.id === moved);
-        const open = card && card.querySelector('.quick-open');
-        if (open) open.focus({ preventScroll: true });
-      });
+      el.draggable = false;
+      if (state.cat === 'all' && !state.keyword.trim()) enablePinnedDrag(el);
     }
     return el;
   }
@@ -8863,17 +8917,20 @@ ${rows}</body></html>`;
   }
 
   function renderQuickSections() {
-    const pinnedList = pinnedIds
-      .map((id, idx) => ({ t: TOOLS.find(x => x.id === id), idx }))
-      .filter(x => quickVisible(x.t));
+    const pinnedList = pinnedIds.map(id => findQuickTool(id)).filter(quickVisible);
     pinnedSection.hidden = pinnedList.length === 0;
     pinnedRow.innerHTML = '';
-    pinnedList.forEach(({ t, idx }) => pinnedRow.appendChild(makeQuickCard(t, idx, true)));
+    pinnedList.forEach(t => pinnedRow.appendChild(makeQuickCard(t, true)));
+    const pinnedHint = pinnedSection.querySelector('.quick-hint');
+    if (pinnedHint) {
+      const filtered = state.cat !== 'all' || !!state.keyword.trim();
+      pinnedHint.textContent = filtered ? '切换到「全部」并清空搜索后可拖动排序' : '拖动卡片可调整顺序';
+    }
 
-    const recentList = recentIds.map(id => TOOLS.find(x => x.id === id)).filter(quickVisible);
+    const recentList = recentIds.map(id => findQuickTool(id)).filter(quickVisible);
     recentSection.hidden = recentList.length === 0;
     recentRow.innerHTML = '';
-    recentList.forEach(t => recentRow.appendChild(makeQuickCard(t, -1, false)));
+    recentList.forEach(t => recentRow.appendChild(makeQuickCard(t, false)));
   }
 
   recentClearBtn.addEventListener('click', () => {
@@ -9299,6 +9356,10 @@ ${rows}</body></html>`;
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
   function openTool(id, options) {
+    const billQuick = BILL_QUICK_TOOLS.find(t => t.id === id);
+    if (billQuick) {
+      return openBillWorkbench({ fromRoute: !!(options && options.fromRoute), page: billQuick.billPage });
+    }
     const tool = TOOLS.find(t => t.id === id);
     if (!tool) return false;
     if (state.busy && !(options && options.fromRoute)) {
@@ -10882,6 +10943,13 @@ ${rows}</body></html>`;
     compare: { title: '三方对比', subtitle: '税务局 / K3 / HBS 发票信息核对' },
     settings: { title: '系统设置', subtitle: '识别与界面设置' },
   };
+  /* 票据四个业务功能与快捷区卡片的对应关系；系统设置不进入最近使用 / 置顶 */
+  const BILL_PAGE_QUICK_IDS = {
+    bank: 'bill-bank',
+    acceptance: 'bill-acceptance',
+    invoice: 'bill-invoice',
+    compare: 'bill-compare',
+  };
   const BILL_SUPPORTED = /\.(pdf|ofd|png|jpg|jpeg|bmp|gif|webp|tif|tiff)$/i;
   const billQ = id => document.getElementById('bill-' + id);
   const billView = document.getElementById('billAppView');
@@ -11060,9 +11128,26 @@ ${rows}</body></html>`;
     document.title = `${BILL_PAGES[page].title} · 票据`;
     billUpdateOcrSourceHints();
     billResetContentScroll();
+    const quickId = BILL_PAGE_QUICK_IDS[page];
+    if (quickId) recordRecent(quickId);
+    billSyncPinButtons();
     if (document.body.classList.contains('bill-app-active') && !(options && options.fromRoute)) {
       syncRoute('#/bill/' + page);
     }
+  }
+
+  /* 侧栏图钉与首页置顶共用同一份持久化状态；首页取消置顶后再次进入时同步 */
+  function billSyncPinButtons() {
+    billView.querySelectorAll('[data-bill-pin]').forEach(btn => {
+      const id = btn.dataset.billPin;
+      const pinned = pinnedIds.includes(id);
+      const tool = findQuickTool(id);
+      const name = tool ? tool.name : '';
+      btn.classList.toggle('active', pinned);
+      btn.setAttribute('aria-pressed', String(pinned));
+      btn.title = (pinned ? '取消置顶' : '置顶') + (name ? ' ' + name : '');
+      btn.setAttribute('aria-label', btn.title);
+    });
   }
 
   /* ------------------------------------------------------------ 系统设置 */
@@ -12328,6 +12413,13 @@ ${rows}</body></html>`;
     billBound = true;
     billView.querySelectorAll('.bill-nav-item').forEach(btn => {
       btn.addEventListener('click', () => billShowPage(btn.dataset.billPage));
+    });
+    billView.querySelectorAll('[data-bill-pin]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        togglePin(btn.dataset.billPin);
+        billSyncPinButtons();
+        try { btn.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+      });
     });
     billView.querySelectorAll('[data-acceptance-tab]').forEach(btn => {
       btn.addEventListener('click', () => billShowAcceptanceTab(btn.dataset.acceptanceTab));

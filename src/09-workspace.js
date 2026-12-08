@@ -120,6 +120,10 @@
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
   function openTool(id, options) {
+    const billQuick = BILL_QUICK_TOOLS.find(t => t.id === id);
+    if (billQuick) {
+      return openBillWorkbench({ fromRoute: !!(options && options.fromRoute), page: billQuick.billPage });
+    }
     const tool = TOOLS.find(t => t.id === id);
     if (!tool) return false;
     if (state.busy && !(options && options.fromRoute)) {

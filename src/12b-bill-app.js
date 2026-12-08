@@ -10,6 +10,13 @@
     compare: { title: '三方对比', subtitle: '税务局 / K3 / HBS 发票信息核对' },
     settings: { title: '系统设置', subtitle: '识别与界面设置' },
   };
+  /* 票据四个业务功能与快捷区卡片的对应关系；系统设置不进入最近使用 / 置顶 */
+  const BILL_PAGE_QUICK_IDS = {
+    bank: 'bill-bank',
+    acceptance: 'bill-acceptance',
+    invoice: 'bill-invoice',
+    compare: 'bill-compare',
+  };
   const BILL_SUPPORTED = /\.(pdf|ofd|png|jpg|jpeg|bmp|gif|webp|tif|tiff)$/i;
   const billQ = id => document.getElementById('bill-' + id);
   const billView = document.getElementById('billAppView');
@@ -188,9 +195,26 @@
     document.title = `${BILL_PAGES[page].title} · 票据`;
     billUpdateOcrSourceHints();
     billResetContentScroll();
+    const quickId = BILL_PAGE_QUICK_IDS[page];
+    if (quickId) recordRecent(quickId);
+    billSyncPinButtons();
     if (document.body.classList.contains('bill-app-active') && !(options && options.fromRoute)) {
       syncRoute('#/bill/' + page);
     }
+  }
+
+  /* 侧栏图钉与首页置顶共用同一份持久化状态；首页取消置顶后再次进入时同步 */
+  function billSyncPinButtons() {
+    billView.querySelectorAll('[data-bill-pin]').forEach(btn => {
+      const id = btn.dataset.billPin;
+      const pinned = pinnedIds.includes(id);
+      const tool = findQuickTool(id);
+      const name = tool ? tool.name : '';
+      btn.classList.toggle('active', pinned);
+      btn.setAttribute('aria-pressed', String(pinned));
+      btn.title = (pinned ? '取消置顶' : '置顶') + (name ? ' ' + name : '');
+      btn.setAttribute('aria-label', btn.title);
+    });
   }
 
   /* ------------------------------------------------------------ 系统设置 */
@@ -1456,6 +1480,13 @@
     billBound = true;
     billView.querySelectorAll('.bill-nav-item').forEach(btn => {
       btn.addEventListener('click', () => billShowPage(btn.dataset.billPage));
+    });
+    billView.querySelectorAll('[data-bill-pin]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        togglePin(btn.dataset.billPin);
+        billSyncPinButtons();
+        try { btn.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+      });
     });
     billView.querySelectorAll('[data-acceptance-tab]').forEach(btn => {
       btn.addEventListener('click', () => billShowAcceptanceTab(btn.dataset.acceptanceTab));
