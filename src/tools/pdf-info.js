@@ -16,7 +16,7 @@
           lines.push(`文件大小：${formatBytes(file.size)}`);
           lines.push(`PDF 版本：${verMatch ? verMatch[1] : '未知'}`);
           lines.push(`页数：${doc.getPageCount()}`);
-          lines.push(`是否加密：${doc.isEncrypted ? '是' : '否'}`);
+          lines.push(`是否加密：${pdfReadEncryptInfo(doc) ? '是' : '否'}`);
           lines.push('--- 元数据 ---');
           const meta = [
             ['标题', doc.getTitle()], ['作者', doc.getAuthor()], ['主题', doc.getSubject()],

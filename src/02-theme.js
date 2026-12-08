@@ -6,6 +6,8 @@
   const themeMenuItems = Array.from(document.querySelectorAll('[data-theme-mode]'));
   const THEME_KEY = 'theme';
   const THEME_PREF_KEY = 'themePref';
+  // 存储不可用时仍保留本次选择，避免系统主题变化覆盖用户手动设置
+  let activePref = null;
   const themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
   /* CSS 只维护浅色 / 深色两套变量。auto 在这里解析成具体的 data-theme，
@@ -38,6 +40,7 @@
 
   function applyTheme(pref) {
     const normalized = pref === 'dark' || pref === 'light' ? pref : 'auto';
+    activePref = normalized;
     const resolved = resolveTheme(normalized);
     document.documentElement.setAttribute('data-theme', resolved);
     // theme 键始终等于 DOM 上的实际主题（兼容旧数据与诊断），
@@ -50,6 +53,7 @@
   }
 
   function currentPref() {
+    if (activePref) return activePref;
     try {
       const saved = localStorage.getItem(THEME_PREF_KEY);
       if (saved === 'auto' || saved === 'dark' || saved === 'light') return saved;

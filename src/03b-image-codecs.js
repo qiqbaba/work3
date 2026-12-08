@@ -96,14 +96,16 @@
     }
   }
 
-  function createByteSink(initial) {
-    let buf = new Uint8Array(Math.max(256, initial || 1024));
+  function createByteSink(initial, limit) {
+    const max = Number.isFinite(limit) && limit > 0 ? limit : Infinity;
+    let buf = new Uint8Array(Math.max(256, Math.min(initial || 1024, max === Infinity ? 1024 : max)));
     let len = 0;
     return {
       push(byte) {
+        if (len >= max) throw new Error('TIFF 解压数据超出预期大小，文件可能损坏');
         if (len === buf.length) {
-          const next = new Uint8Array(buf.length * 2);
-          next.set(buf);
+          const next = new Uint8Array(Math.min(buf.length * 2, max));
+          next.set(buf.subarray(0, Math.min(len, next.length)));
           buf = next;
         }
         buf[len++] = byte;
@@ -113,8 +115,8 @@
   }
 
   /* ---- PackBits 解压（TIFF 压缩方式 32773） ---- */
-  function packBitsDecompress(data) {
-    const sink = createByteSink(data.length * 2);
+  function packBitsDecompress(data, max) {
+    const sink = createByteSink(data.length * 2, max);
     for (let i = 0; i < data.length;) {
       const n = data[i++];
       if (n < 128) {
@@ -130,8 +132,8 @@
   }
 
   /* ---- LZW 解压（TIFF 压缩方式 5，MSB 优先、提前一位换宽） ---- */
-  function lzwDecompress(data) {
-    const sink = createByteSink(data.length * 4);
+  function lzwDecompress(data, max) {
+    const sink = createByteSink(data.length * 4, max);
     let dict = [];
     let codeLen = 9;
     let bitPos = 0;
@@ -169,17 +171,24 @@
     return sink.bytes();
   }
 
-  async function tiffDecompress(data, compression) {
+  async function tiffDecompress(data, compression, max) {
     if (compression === 1) return data;
-    if (compression === 32773) return packBitsDecompress(data);
-    if (compression === 5) return lzwDecompress(data);
+    if (compression === 32773) return packBitsDecompress(data, max);
+    if (compression === 5) return lzwDecompress(data, max);
     if (compression === 8 || compression === 32946) {
       if (typeof DecompressionStream === 'undefined') throw new Error('当前浏览器不支持解压 Deflate 压缩的 TIFF');
       try {
         const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate'));
-        return new Uint8Array(await new Response(stream).arrayBuffer());
+        const reader = stream.getReader();
+        const sink = createByteSink(Math.min(data.length * 4, max || Infinity), max);
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (let i = 0; i < value.length; i++) sink.push(value[i]);
+        }
+        return sink.bytes();
       } catch (e) {
-        throw new Error('Deflate 像素数据解压失败');
+        throw new Error('Deflate 像素数据解压失败：' + (e && e.message ? e.message : String(e)));
       }
     }
     if (compression === 2 || compression === 3 || compression === 4) {
@@ -331,17 +340,26 @@
       return (byte >> (8 - bps - (bit & 7))) & maxSample;
     };
 
+    const pixels = info.width * info.height;
+    if (!Number.isFinite(pixels) || pixels <= 0 || pixels > 32 * 1024 * 1024) {
+      throw new Error('TIFF 尺寸过大，拒绝处理（上限 3200 万像素）');
+    }
+
     const colorMap = info.colorMap;
     const paletteSize = colorMap ? Math.floor(colorMap.length / 3) : 0;
-    const rgba = new Uint8ClampedArray(info.width * info.height * 4);
+    const rgba = new Uint8ClampedArray(pixels * 4);
 
     for (const chunk of info.chunks) {
       if (chunk.offset < 0 || chunk.offset + chunk.byteCount > bytes.length || chunk.byteCount <= 0) {
         throw new Error('像素数据超出文件末尾');
       }
-      let raw = bytes.subarray(chunk.offset, chunk.offset + chunk.byteCount);
-      raw = await tiffDecompress(raw, info.compression);
       const rowSamples = (chunk.stride || chunk.w) * info.samples;
+      const rowBytes = bps === 16 ? rowSamples * 2
+        : (bps === 8 ? rowSamples : Math.ceil(rowSamples * bps / 8));
+      const expected = rowBytes * chunk.h;
+      let raw = bytes.subarray(chunk.offset, chunk.offset + chunk.byteCount);
+      raw = await tiffDecompress(raw, info.compression, expected + 64);
+      if (raw.length < expected) throw new Error('TIFF 像素数据不完整，文件可能损坏');
       if (info.predictor === 2) tiffUndoPredictor(raw, rowSamples, info.samples, bps, info.le);
       const samples = info.samples;
       for (let y = 0; y < chunk.h; y++) {
@@ -478,7 +496,22 @@
     if ([1, 4, 8, 24, 32].indexOf(bpp) < 0) throw new Error('暂不支持 ' + bpp + ' 位色深');
 
     const paletteCount = bpp <= 8 ? (clrUsed || (1 << bpp)) : 0;
-    const paletteOffset = headerSize;
+    let paletteOffset = headerSize;
+    // BI_BITFIELDS 的 RGB 掩码紧跟 BITMAPINFOHEADER，像素数据要跳过这 12 字节
+    if (compression === 3 && (bpp === 16 || bpp === 32)) {
+      if (data.length < headerSize + 12) throw new Error('位掩码数据不完整');
+      paletteOffset = headerSize + 12;
+    }
+    const bitMasks = compression === 3
+      ? [dv.getUint32(headerSize, true), dv.getUint32(headerSize + 4, true), dv.getUint32(headerSize + 8, true)]
+      : null;
+    // 按掩码位移/位宽还原 0-255，避免固定 BGRA 读取导致颜色错乱
+    const fromMask = (value, mask) => {
+      if (!mask) return 0;
+      let shift = 0;
+      while (shift < 32 && !(mask & 1)) { mask >>>= 1; shift++; }
+      return Math.round((((value >>> shift) & mask) / mask) * 255);
+    };
     const xorOffset = paletteOffset + paletteCount * 4;
     const xorRow = Math.floor((bpp * width + 31) / 32) * 4;
     const maskRow = Math.floor((width + 31) / 32) * 4;
@@ -492,15 +525,19 @@
     const image = ctx.createImageData(width, height);
     const px = image.data;
 
-    let hasAlpha = false;
+    let hasAlpha = false, hasColor = false;
     if (bpp === 32) {
-      for (let y = 0; y < height && !hasAlpha; y++) {
+      for (let y = 0; y < height && !(hasAlpha && hasColor); y++) {
         const row = xorOffset + (height - 1 - y) * xorRow;
         for (let x = 0; x < width; x++) {
-          if (data[row + x * 4 + 3]) { hasAlpha = true; break; }
+          const o = row + x * 4;
+          if (data[o + 3]) hasAlpha = true;
+          if (data[o] || data[o + 1] || data[o + 2]) hasColor = true;
         }
       }
     }
+    // 全透明图标的 alpha 字节也是 0；只有「alpha 全 0 但颜色有内容」才视为旧式无 alpha 图标
+    const useAlphaBytes = hasAlpha || !hasColor;
 
     for (let y = 0; y < height; y++) {
       const row = xorOffset + (height - 1 - y) * xorRow;
@@ -509,8 +546,15 @@
         let r = 0, g = 0, b = 0, a = 255;
         if (bpp === 32) {
           const o = row + x * 4;
-          b = data[o]; g = data[o + 1]; r = data[o + 2];
-          a = hasAlpha ? data[o + 3] : 255;
+          if (bitMasks) {
+            const v = dv.getUint32(o, true);
+            r = fromMask(v, bitMasks[0]);
+            g = fromMask(v, bitMasks[1]);
+            b = fromMask(v, bitMasks[2]);
+          } else {
+            b = data[o]; g = data[o + 1]; r = data[o + 2];
+          }
+          a = useAlphaBytes ? data[o + 3] : 255;
         } else if (bpp === 24) {
           const o = row + x * 3;
           b = data[o]; g = data[o + 1]; r = data[o + 2];
@@ -523,7 +567,7 @@
           const po = paletteOffset + idx * 4;
           b = data[po] || 0; g = data[po + 1] || 0; r = data[po + 2] || 0;
         }
-        if (bpp !== 32) {
+        if (bpp !== 32 || bitMasks) {
           const mo = maskOffset + (height - 1 - y) * maskRow + (x >> 3);
           if (mo < data.length && ((data[mo] >> (7 - (x & 7))) & 1)) a = 0;
         }

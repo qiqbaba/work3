@@ -115,6 +115,8 @@
   }
 
   function finishPinnedDrag(card) {
+    // 从拖拽结束（而非开始）起屏蔽 click，慢速拖动松手时不会误开工具
+    pinnedClickGuardUntil = performance.now() + 80;
     if (pinnedPlaceholder.parentNode) {
       pinnedPlaceholder.parentNode.insertBefore(card, pinnedPlaceholder);
     }

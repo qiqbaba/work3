@@ -474,6 +474,7 @@
     if (entry.kind === 'image') {
       if (entry.state === 'loading') await entry.promise;
       if (entry.state === 'ready' && entry.url) openLightbox(entry.url, title);
+      else if (entry.state === 'error') showToast('无法预览图片：' + (entry.error || '文件可能已损坏或不受支持'), 'error');
       return;
     }
     if (entry.kind === 'text') {

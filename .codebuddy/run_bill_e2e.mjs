@@ -219,6 +219,7 @@ async function uiFlow(url, label) {
     };
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const el = id => document.getElementById('bill-' + id);
+    const T = window.__test;
     const info = {
       cards: document.querySelectorAll('#toolGrid .tool-card').length,
       libs: { jsQR: typeof jsQR, PDFLib: typeof PDFLib, pdfjsLib: typeof pdfjsLib, JSZip: typeof JSZip },
@@ -266,6 +267,10 @@ async function uiFlow(url, label) {
       info.rows = document.querySelectorAll('#bill-invoice-table-body tr').length;
       info.rowText = (document.querySelector('#bill-invoice-table-body tr') || {}).textContent || '';
       info.summary = el('invoice-summary').textContent;
+      // 断言必须用页面实际解析出的号码，不能依赖样本文件名（文件名不含号码时 includes('') 恒真）
+      const hookedNumber = T && T.billApp && T.billApp.state.invoice.records[0]
+        ? T.billApp.state.invoice.records[0].invoice_number : '';
+      info.decodedNumber = hookedNumber || (info.rowText.match(/\d{20}/) || [''])[0];
 
       // 点击「导出 Excel」并校验下载内容
       el('invoice-export').click();
@@ -274,7 +279,7 @@ async function uiFlow(url, label) {
       if (last) {
         const zip = await JSZip.loadAsync(await last.arrayBuffer());
         const sheet2 = zip.file('xl/worksheets/sheet2.xml');
-        info.exportHasNumber = sheet2 ? (await sheet2.async('string')).includes((data.pdfs[0].name.match(/\d{20}/) || [''])[0]) : false;
+        info.exportHasNumber = sheet2 ? (await sheet2.async('string')).includes(info.decodedNumber || '\u0000') : false;
       }
 
       // 返回工具箱
@@ -289,7 +294,8 @@ async function uiFlow(url, label) {
   check(info.appActive === true && info.navCount === 5 && info.invoicePageActive === true,
     `${label} 工作台 / 五页导航异常：${JSON.stringify(info)}`);
   check(info.rows === 1, `${label} 发票表格未渲染：${info.rows}`);
-  const firstNumber = (pdfNames[0].match(/\d{20}/) || [''])[0];
+  const firstNumber = info.decodedNumber || '';
+  check(/^\d{20}$/.test(firstNumber), `${label} 未解出 20 位发票号码：${firstNumber}`);
   check(info.rowText.includes(firstNumber), `${label} 表格行缺少真实发票号码：${info.rowText.slice(0, 160)}`);
   check(info.summary.includes('合计 ¥'), `${label} 汇总异常：${info.summary}`);
   check(info.status.includes('完成'), `${label} 本地解析未完成：${info.status}`);

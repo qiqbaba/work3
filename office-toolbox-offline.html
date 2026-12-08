@@ -15199,6 +15199,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   const themeMenuItems = Array.from(document.querySelectorAll('[data-theme-mode]'));
   const THEME_KEY = 'theme';
   const THEME_PREF_KEY = 'themePref';
+  // 存储不可用时仍保留本次选择，避免系统主题变化覆盖用户手动设置
+  let activePref = null;
   const themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
   /* CSS 只维护浅色 / 深色两套变量。auto 在这里解析成具体的 data-theme，
@@ -15231,6 +15233,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
   function applyTheme(pref) {
     const normalized = pref === 'dark' || pref === 'light' ? pref : 'auto';
+    activePref = normalized;
     const resolved = resolveTheme(normalized);
     document.documentElement.setAttribute('data-theme', resolved);
     // theme 键始终等于 DOM 上的实际主题（兼容旧数据与诊断），
@@ -15243,6 +15246,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   function currentPref() {
+    if (activePref) return activePref;
     try {
       const saved = localStorage.getItem(THEME_PREF_KEY);
       if (saved === 'auto' || saved === 'dark' || saved === 'light') return saved;
@@ -15950,14 +15954,16 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
   }
 
-  function createByteSink(initial) {
-    let buf = new Uint8Array(Math.max(256, initial || 1024));
+  function createByteSink(initial, limit) {
+    const max = Number.isFinite(limit) && limit > 0 ? limit : Infinity;
+    let buf = new Uint8Array(Math.max(256, Math.min(initial || 1024, max === Infinity ? 1024 : max)));
     let len = 0;
     return {
       push(byte) {
+        if (len >= max) throw new Error('TIFF 解压数据超出预期大小，文件可能损坏');
         if (len === buf.length) {
-          const next = new Uint8Array(buf.length * 2);
-          next.set(buf);
+          const next = new Uint8Array(Math.min(buf.length * 2, max));
+          next.set(buf.subarray(0, Math.min(len, next.length)));
           buf = next;
         }
         buf[len++] = byte;
@@ -15967,8 +15973,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   /* ---- PackBits 解压（TIFF 压缩方式 32773） ---- */
-  function packBitsDecompress(data) {
-    const sink = createByteSink(data.length * 2);
+  function packBitsDecompress(data, max) {
+    const sink = createByteSink(data.length * 2, max);
     for (let i = 0; i < data.length;) {
       const n = data[i++];
       if (n < 128) {
@@ -15984,8 +15990,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   /* ---- LZW 解压（TIFF 压缩方式 5，MSB 优先、提前一位换宽） ---- */
-  function lzwDecompress(data) {
-    const sink = createByteSink(data.length * 4);
+  function lzwDecompress(data, max) {
+    const sink = createByteSink(data.length * 4, max);
     let dict = [];
     let codeLen = 9;
     let bitPos = 0;
@@ -16023,17 +16029,24 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return sink.bytes();
   }
 
-  async function tiffDecompress(data, compression) {
+  async function tiffDecompress(data, compression, max) {
     if (compression === 1) return data;
-    if (compression === 32773) return packBitsDecompress(data);
-    if (compression === 5) return lzwDecompress(data);
+    if (compression === 32773) return packBitsDecompress(data, max);
+    if (compression === 5) return lzwDecompress(data, max);
     if (compression === 8 || compression === 32946) {
       if (typeof DecompressionStream === 'undefined') throw new Error('当前浏览器不支持解压 Deflate 压缩的 TIFF');
       try {
         const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate'));
-        return new Uint8Array(await new Response(stream).arrayBuffer());
+        const reader = stream.getReader();
+        const sink = createByteSink(Math.min(data.length * 4, max || Infinity), max);
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (let i = 0; i < value.length; i++) sink.push(value[i]);
+        }
+        return sink.bytes();
       } catch (e) {
-        throw new Error('Deflate 像素数据解压失败');
+        throw new Error('Deflate 像素数据解压失败：' + (e && e.message ? e.message : String(e)));
       }
     }
     if (compression === 2 || compression === 3 || compression === 4) {
@@ -16185,17 +16198,26 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       return (byte >> (8 - bps - (bit & 7))) & maxSample;
     };
 
+    const pixels = info.width * info.height;
+    if (!Number.isFinite(pixels) || pixels <= 0 || pixels > 32 * 1024 * 1024) {
+      throw new Error('TIFF 尺寸过大，拒绝处理（上限 3200 万像素）');
+    }
+
     const colorMap = info.colorMap;
     const paletteSize = colorMap ? Math.floor(colorMap.length / 3) : 0;
-    const rgba = new Uint8ClampedArray(info.width * info.height * 4);
+    const rgba = new Uint8ClampedArray(pixels * 4);
 
     for (const chunk of info.chunks) {
       if (chunk.offset < 0 || chunk.offset + chunk.byteCount > bytes.length || chunk.byteCount <= 0) {
         throw new Error('像素数据超出文件末尾');
       }
-      let raw = bytes.subarray(chunk.offset, chunk.offset + chunk.byteCount);
-      raw = await tiffDecompress(raw, info.compression);
       const rowSamples = (chunk.stride || chunk.w) * info.samples;
+      const rowBytes = bps === 16 ? rowSamples * 2
+        : (bps === 8 ? rowSamples : Math.ceil(rowSamples * bps / 8));
+      const expected = rowBytes * chunk.h;
+      let raw = bytes.subarray(chunk.offset, chunk.offset + chunk.byteCount);
+      raw = await tiffDecompress(raw, info.compression, expected + 64);
+      if (raw.length < expected) throw new Error('TIFF 像素数据不完整，文件可能损坏');
       if (info.predictor === 2) tiffUndoPredictor(raw, rowSamples, info.samples, bps, info.le);
       const samples = info.samples;
       for (let y = 0; y < chunk.h; y++) {
@@ -16332,7 +16354,22 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     if ([1, 4, 8, 24, 32].indexOf(bpp) < 0) throw new Error('暂不支持 ' + bpp + ' 位色深');
 
     const paletteCount = bpp <= 8 ? (clrUsed || (1 << bpp)) : 0;
-    const paletteOffset = headerSize;
+    let paletteOffset = headerSize;
+    // BI_BITFIELDS 的 RGB 掩码紧跟 BITMAPINFOHEADER，像素数据要跳过这 12 字节
+    if (compression === 3 && (bpp === 16 || bpp === 32)) {
+      if (data.length < headerSize + 12) throw new Error('位掩码数据不完整');
+      paletteOffset = headerSize + 12;
+    }
+    const bitMasks = compression === 3
+      ? [dv.getUint32(headerSize, true), dv.getUint32(headerSize + 4, true), dv.getUint32(headerSize + 8, true)]
+      : null;
+    // 按掩码位移/位宽还原 0-255，避免固定 BGRA 读取导致颜色错乱
+    const fromMask = (value, mask) => {
+      if (!mask) return 0;
+      let shift = 0;
+      while (shift < 32 && !(mask & 1)) { mask >>>= 1; shift++; }
+      return Math.round((((value >>> shift) & mask) / mask) * 255);
+    };
     const xorOffset = paletteOffset + paletteCount * 4;
     const xorRow = Math.floor((bpp * width + 31) / 32) * 4;
     const maskRow = Math.floor((width + 31) / 32) * 4;
@@ -16346,15 +16383,19 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const image = ctx.createImageData(width, height);
     const px = image.data;
 
-    let hasAlpha = false;
+    let hasAlpha = false, hasColor = false;
     if (bpp === 32) {
-      for (let y = 0; y < height && !hasAlpha; y++) {
+      for (let y = 0; y < height && !(hasAlpha && hasColor); y++) {
         const row = xorOffset + (height - 1 - y) * xorRow;
         for (let x = 0; x < width; x++) {
-          if (data[row + x * 4 + 3]) { hasAlpha = true; break; }
+          const o = row + x * 4;
+          if (data[o + 3]) hasAlpha = true;
+          if (data[o] || data[o + 1] || data[o + 2]) hasColor = true;
         }
       }
     }
+    // 全透明图标的 alpha 字节也是 0；只有「alpha 全 0 但颜色有内容」才视为旧式无 alpha 图标
+    const useAlphaBytes = hasAlpha || !hasColor;
 
     for (let y = 0; y < height; y++) {
       const row = xorOffset + (height - 1 - y) * xorRow;
@@ -16363,8 +16404,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         let r = 0, g = 0, b = 0, a = 255;
         if (bpp === 32) {
           const o = row + x * 4;
-          b = data[o]; g = data[o + 1]; r = data[o + 2];
-          a = hasAlpha ? data[o + 3] : 255;
+          if (bitMasks) {
+            const v = dv.getUint32(o, true);
+            r = fromMask(v, bitMasks[0]);
+            g = fromMask(v, bitMasks[1]);
+            b = fromMask(v, bitMasks[2]);
+          } else {
+            b = data[o]; g = data[o + 1]; r = data[o + 2];
+          }
+          a = useAlphaBytes ? data[o + 3] : 255;
         } else if (bpp === 24) {
           const o = row + x * 3;
           b = data[o]; g = data[o + 1]; r = data[o + 2];
@@ -16377,7 +16425,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           const po = paletteOffset + idx * 4;
           b = data[po] || 0; g = data[po + 1] || 0; r = data[po + 2] || 0;
         }
-        if (bpp !== 32) {
+        if (bpp !== 32 || bitMasks) {
           const mo = maskOffset + (height - 1 - y) * maskRow + (x >> 3);
           if (mo < data.length && ((data[mo] >> (7 - (x & 7))) & 1)) a = 0;
         }
@@ -16954,7 +17002,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   /* ---- 压到指定体积：先在原尺寸上二分质量，仍超标再等比缩小重试 ---- */
   async function compressCanvasToTarget(canvas, targetBytes, format) {
     const mime = format === 'webp' ? 'image/webp' : 'image/jpeg';
-    const encode = (cv, q) => canvasToBlob(cv, mime, Math.min(1, Math.max(0.05, q / 100)));
+    // canvas.toBlob 在不支持 WebP 时会静默回退 PNG，文件名却仍是 .webp
+    if (format === 'webp' && !imageExportSupported('webp')) {
+      throw new Error('当前浏览器不支持导出 WebP，请改用 JPG');
+    }
+    const encode = async (cv, q) => {
+      const blob = await canvasToBlob(cv, mime, Math.min(1, Math.max(0.05, q / 100)));
+      if (blob && blob.type && blob.type !== mime) throw new Error('当前浏览器不支持导出 WebP，请改用 JPG');
+      return blob;
+    };
     let scale = 1;
     let fallback = null;
     for (let round = 0; round < 9; round++) {
@@ -17347,6 +17403,50 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return rects;
   }
 
+  // 在像素域做盒式模糊：putImageData 直接替换像素，不会把未模糊原图留在下面，
+  // 也不依赖浏览器是否实现 ctx.filter。
+  function boxBlurPixels(src, w, h, radius) {
+    const rad = Math.max(1, Math.min(32, Math.round(radius || 8), Math.floor(Math.min(w, h) / 2) || 1));
+    let input = new Uint8ClampedArray(src);
+    const tmp = new Uint8ClampedArray(src.length);
+    const out = new Uint8ClampedArray(src.length);
+    const pass = (horizontal) => {
+      const len = horizontal ? w : h;
+      const lines = horizontal ? h : w;
+      for (let line = 0; line < lines; line++) {
+        for (let pos = 0; pos < len; pos++) {
+          let sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+          for (let k = -rad; k <= rad; k++) {
+            const p = pos + k;
+            if (p < 0 || p >= len) continue;
+            const i = (horizontal ? line * w + p : p * w + line) * 4;
+            sr += input[i]; sg += input[i + 1]; sb += input[i + 2]; sa += input[i + 3]; n++;
+          }
+          const o = (horizontal ? line * w + pos : pos * w + line) * 4;
+          tmp[o] = sr / n; tmp[o + 1] = sg / n; tmp[o + 2] = sb / n; tmp[o + 3] = sa / n;
+        }
+      }
+      input = tmp;
+    };
+    pass(true);
+    // 第二次 pass 需要以 tmp 为输入、写入 out
+    const len = h, lines = w;
+    for (let line = 0; line < lines; line++) {
+      for (let pos = 0; pos < len; pos++) {
+        let sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+        for (let k = -rad; k <= rad; k++) {
+          const p = pos + k;
+          if (p < 0 || p >= len) continue;
+          const i = (p * w + line) * 4;
+          sr += tmp[i]; sg += tmp[i + 1]; sb += tmp[i + 2]; sa += tmp[i + 3]; n++;
+        }
+        const o = (pos * w + line) * 4;
+        out[o] = sr / n; out[o + 1] = sg / n; out[o + 2] = sb / n; out[o + 3] = sa / n;
+      }
+    }
+    return out;
+  }
+
   function applyMosaicRegions(canvas, rects, opts) {
     const cfg = opts || {};
     const mode = cfg.mode || 'mosaic';
@@ -17356,19 +17456,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         c.fillStyle = cfg.color || '#000000';
         c.fillRect(r.x, r.y, r.w, r.h);
       } else if (mode === 'blur') {
-        const copy = document.createElement('canvas');
-        copy.width = r.w;
-        copy.height = r.h;
-        copy.getContext('2d').drawImage(canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-        c.save();
-        c.beginPath();
-        c.rect(r.x, r.y, r.w, r.h);
-        c.clip();
-        c.drawImage(copy, r.x, r.y);
-        c.filter = `blur(${Math.max(1, cfg.blur || 8)}px)`;
-        c.drawImage(copy, r.x, r.y);
-        c.filter = 'none';
-        c.restore();
+        const img = c.getImageData(r.x, r.y, r.w, r.h);
+        img.data.set(boxBlurPixels(img.data, r.w, r.h, Math.max(1, cfg.blur || 8)));
+        c.putImageData(img, r.x, r.y);
       } else {
         const block = Math.max(2, Math.round(cfg.block || 12));
         const img = c.getImageData(r.x, r.y, r.w, r.h);
@@ -17449,18 +17539,20 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const db = bFit.getContext('2d').getImageData(0, 0, w, h).data;
     const img = c.createImageData(w, h);
     const d = img.data;
-    const limit = Math.max(0, tolerance || 0) * 3;
+    const limit = Math.max(0, tolerance || 0) * 4;
     let changed = 0;
     for (let i = 0; i < d.length; i += 4) {
-      const delta = Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]);
+      const delta = Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1])
+        + Math.abs(da[i + 2] - db[i + 2]) + Math.abs(da[i + 3] - db[i + 3]);
       if (delta > limit) {
         d[i] = 255; d[i + 1] = 64; d[i + 2] = 64;
+        d[i + 3] = 255;
         changed++;
       } else {
         const gray = Math.round((da[i] + da[i + 1] + da[i + 2]) / 3);
         d[i] = d[i + 1] = d[i + 2] = gray;
+        d[i + 3] = da[i + 3];
       }
-      d[i + 3] = 255;
     }
     c.putImageData(img, 0, 0);
     return { canvas: out, changed, total: w * h };
@@ -17501,9 +17593,11 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return out;
   }
   function secureRandom(n) {
+    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+      throw new Error('当前环境缺少安全随机数生成器，无法进行加密操作');
+    }
     const out = new Uint8Array(n);
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(out);
-    else for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
+    crypto.getRandomValues(out);
     return out;
   }
   function u32le(n) {
@@ -17776,13 +17870,12 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return out;
   }
   function aesPkcs7Unpad(data) {
-    if (!data.length) return data;
+    if (!data.length) throw new Error('加密数据为空，无法解密');
     const pad = data[data.length - 1];
-    // 只判断长度不够：末字节恰好在 1..16 的损坏数据会被静默截掉一段。
-    // 必须全部 pad 个字节都等于 pad 才是合法 PKCS#7 填充，否则原样返回。
-    if (pad < 1 || pad > 16 || pad > data.length) return data;
+    // 必须全部 pad 个字节都等于 pad 才是合法 PKCS#7 填充；否则明确报错而不是把垃圾当正文
+    if (pad < 1 || pad > 16 || pad > data.length) throw new Error('加密数据填充无效，文件损坏或密码错误');
     for (let i = data.length - pad; i < data.length; i++) {
-      if (data[i] !== pad) return data;
+      if (data[i] !== pad) throw new Error('加密数据填充无效，文件损坏或密码错误');
     }
     return data.subarray(0, data.length - pad);
   }
@@ -17996,28 +18089,57 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       if (transformed !== obj) doc.context.assign(ref, transformed);
     }
   }
+  // PDF 2.0 标准安全处理器：V=5 / R=6 / AES-256，替代过时的 RC4-128
   function pdfEncryptDoc(doc, userPwd) {
-    const ownerPwd = userPwd;
     const ti = doc.context.trailerInfo;
     const id1 = secureRandom(16), id2 = secureRandom(16);
     const idArr = PDFLib.PDFArray.withContext(doc.context);
     idArr.push(PDFLib.PDFHexString.of(bytesToHex(id1)));
     idArr.push(PDFLib.PDFHexString.of(bytesToHex(id2)));
     ti.ID = idArr;
-    const R = 3, V = 2, keyLen = 16, P = -4;
-    const O = pdfOValue(pdfOKey(ownerPwd, R, keyLen), userPwd, R);
-    const fileKey = pdfR234FileKey(userPwd, O, P, id1, R, keyLen, true);
-    const U = pdfUValue(fileKey, R, id1);
-    const info = { V, R, P, O, U, ID1: id1, keyLen, metaEnc: true, cfm: 'V2', fileKey };
+
+    const P = -4;
+    // 调用方传入的是 latin1 字节；也兼容直接传字符串
+    const pwdBytes = typeof userPwd === 'string' ? utf8ToBytes(userPwd)
+      : (userPwd instanceof Uint8Array ? userPwd : utf8ToBytes(String(userPwd == null ? '' : userPwd)));
+    const pwd = pwdBytes.subarray(0, 127);
+    const fileKey = secureRandom(32);
+    const userValSalt = secureRandom(8), userKeySalt = secureRandom(8);
+    const ownerValSalt = secureRandom(8), ownerKeySalt = secureRandom(8);
+    const empty = new Uint8Array(0);
+    const U = concatBytes([pdfHash56(6, pwd, userValSalt, empty), userValSalt, userKeySalt]);
+    const UE = aesCbcEncrypt(pdfHash56(6, pwd, userKeySalt, empty), new Uint8Array(16), fileKey);
+    const O = concatBytes([pdfHash56(6, pwd, ownerValSalt, U), ownerValSalt, ownerKeySalt]);
+    const OE = aesCbcEncrypt(pdfHash56(6, pwd, ownerKeySalt, U), new Uint8Array(16), fileKey);
+    // PDF 2.0 要求 /Perms：P（小端）+ 12 字节任意值，用 fileKey 以 AES-256 ECB 加密
+    const permsPlain = concatBytes([u32le(P >>> 0), secureRandom(12)]);
+    const Perms = aesCbcEncrypt(fileKey, new Uint8Array(16), permsPlain);
+
+    const info = { V: 5, R: 6, P, O, U, OE, UE, Perms, ID1: id1, keyLen: 32, metaEnc: true, cfm: 'AESV3', fileKey };
     pdfCryptWalk(doc, info, true);
+
     const enc = PDFLib.PDFDict.withContext(doc.context);
     enc.set(PDFLib.PDFName.of('Filter'), PDFLib.PDFName.of('Standard'));
-    enc.set(PDFLib.PDFName.of('V'), PDFLib.PDFNumber.of(V));
-    enc.set(PDFLib.PDFName.of('R'), PDFLib.PDFNumber.of(R));
-    enc.set(PDFLib.PDFName.of('Length'), PDFLib.PDFNumber.of(128));
+    enc.set(PDFLib.PDFName.of('V'), PDFLib.PDFNumber.of(5));
+    enc.set(PDFLib.PDFName.of('R'), PDFLib.PDFNumber.of(6));
+    enc.set(PDFLib.PDFName.of('Length'), PDFLib.PDFNumber.of(256));
     enc.set(PDFLib.PDFName.of('P'), PDFLib.PDFNumber.of(P));
     enc.set(PDFLib.PDFName.of('O'), PDFLib.PDFHexString.of(bytesToHex(O)));
     enc.set(PDFLib.PDFName.of('U'), PDFLib.PDFHexString.of(bytesToHex(U)));
+    enc.set(PDFLib.PDFName.of('OE'), PDFLib.PDFHexString.of(bytesToHex(OE)));
+    enc.set(PDFLib.PDFName.of('UE'), PDFLib.PDFHexString.of(bytesToHex(UE)));
+    enc.set(PDFLib.PDFName.of('Perms'), PDFLib.PDFHexString.of(bytesToHex(Perms)));
+    enc.set(PDFLib.PDFName.of('EncryptMetadata'), PDFLib.PDFBool.True);
+    const stdCf = PDFLib.PDFDict.withContext(doc.context);
+    stdCf.set(PDFLib.PDFName.of('CFM'), PDFLib.PDFName.of('AESV3'));
+    stdCf.set(PDFLib.PDFName.of('AuthEvent'), PDFLib.PDFName.of('DocOpen'));
+    stdCf.set(PDFLib.PDFName.of('Length'), PDFLib.PDFNumber.of(32));
+    const cf = PDFLib.PDFDict.withContext(doc.context);
+    cf.set(PDFLib.PDFName.of('StdCF'), stdCf);
+    enc.set(PDFLib.PDFName.of('CF'), cf);
+    enc.set(PDFLib.PDFName.of('StmF'), PDFLib.PDFName.of('StdCF'));
+    enc.set(PDFLib.PDFName.of('StrF'), PDFLib.PDFName.of('StdCF'));
+    enc.set(PDFLib.PDFName.of('EFF'), PDFLib.PDFName.of('StdCF'));
     ti.Encrypt = doc.context.register(enc);
   }
 
@@ -18034,8 +18156,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
     zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
     let body = '';
+    const textRuns = value => String(value).split('\n').map((line, li) => (li ? '<w:br/>' : '')
+      + line.split('\t').map(part => '<w:t xml:space="preserve">' + xmlEsc(part) + '</w:t>').join('<w:tab/>')).join('');
     pages.forEach((lines, pi) => {
-      for (const ln of lines) body += '<w:p><w:r><w:t xml:space="preserve">' + xmlEsc(ln) + '</w:t></w:r></w:p>';
+      for (const ln of lines) body += '<w:p><w:r>' + textRuns(ln) + '</w:r></w:p>';
       if (pi < pages.length - 1) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
     });
     zip.file('word/document.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body + '</w:body></w:document>');
@@ -18074,6 +18198,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       for (const node of p.getElementsByTagName('*')) {
         const tag = node.tagName.split(':').pop();
         if (tag === 't') text += node.textContent;
+        else if (tag === 'tab') text += '\t';
+        else if (tag === 'br' || tag === 'cr') text += '\n';
         else if (tag === 'b') bold = true;
         else if (tag === 'sz') size = parseInt(node.getAttribute('w:val'), 10) || 0;
         else if (tag === 'jc') align = node.getAttribute('w:val') || '';
@@ -18123,8 +18249,12 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     for (let si = 0; si < sheetEls.length; si++) {
       const name = sheetEls[si].getAttribute('name') || ('Sheet' + (si + 1));
       const rid = sheetEls[si].getAttribute('r:id') || sheetEls[si].getAttribute('r:Id');
-      const target = relMap[rid] || ('worksheets/sheet' + (si + 1) + '.xml');
-      const entry = zip.file('xl/' + target.replace(/^\//, '')) || zip.file('xl/worksheets/sheet' + (si + 1) + '.xml');
+      // 合法 XLSX 的 Target 可能是 /xl/...、xl/...、./worksheets/...，统一解析为包内路径
+      const rawTarget = String(relMap[rid] || ('worksheets/sheet' + (si + 1) + '.xml'));
+      let relTarget = rawTarget.replace(/\\/g, '/').replace(/^\.?\//, '');
+      if (/^https?:\/\//i.test(rawTarget)) relTarget = '';
+      if (relTarget && !/^xl\//i.test(relTarget)) relTarget = 'xl/' + relTarget;
+      const entry = (relTarget && zip.file(relTarget)) || zip.file('xl/worksheets/sheet' + (si + 1) + '.xml');
       if (!entry) continue;
       const wsDom = new DOMParser().parseFromString(await entry.async('string'), 'application/xml');
       const grid = [];
@@ -18240,24 +18370,43 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     c.fillRect(0, 0, cv.width, cv.height);
     return { cv, c, scale };
   }
+  // 先按基线聚类，再按 x 排序；列间用制表符分隔，避免表格多列被拼成一段
+  function groupPdfTextItems(items) {
+    const rows = [];
+    for (const item of items || []) {
+      if (typeof item.str !== 'string' || !item.str) continue;
+      const tf = item.transform || [1, 0, 0, 1, 0, 0];
+      const x = tf[4] || 0, y = tf[5] || 0;
+      const size = Math.hypot(tf[2] || 0, tf[3] || 0) || 12;
+      let row = null, best = Infinity;
+      for (const r of rows) {
+        const d = Math.abs(r.y - y);
+        if (d <= 2.5 && d < best) { best = d; row = r; }
+      }
+      if (!row) { row = { y, parts: [] }; rows.push(row); }
+      row.parts.push({ x, str: item.str, width: item.width || 0, size });
+    }
+    return rows.map(row => {
+      row.parts.sort((a, b) => a.x - b.x);
+      let text = '', lastEnd = null;
+      for (const part of row.parts) {
+        if (lastEnd != null && part.x - lastEnd > Math.max(3, part.width * 0.8)) text += '\t';
+        text += part.str;
+        lastEnd = part.x + part.width;
+      }
+      return {
+        y: row.y,
+        text: text.replace(/[ \u00A0]+/g, ' ').trim(),
+        size: row.parts.reduce((m, p) => Math.max(m, p.size), 12),
+      };
+    });
+  }
   async function pdfPageLines(file) {
     const doc = await loadPdfjsDoc(file);
     const out = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
-      const lines = [];
-      let lastY = null, buf = [];
-      for (const item of tc.items) {
-        const y = item.transform ? item.transform[5] : 0;
-        if (lastY !== null && Math.abs(y - lastY) > 2.5) {
-          lines.push(buf.join('').replace(/\s+/g, ' ').trim());
-          buf = [];
-        }
-        buf.push(item.str);
-        lastY = y;
-      }
-      if (buf.length) lines.push(buf.join('').replace(/\s+/g, ' ').trim());
-      out.push(lines.filter(l => l !== ''));
+      out.push(groupPdfTextItems(tc.items).map(r => r.text).filter(Boolean));
     }
     return out;
   }
@@ -18370,22 +18519,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const pages = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
-      const rows = [];
-      let lastY = null, buf = [], sizes = [];
-      const flush = () => {
-        const text = buf.join('').replace(/\s+/g, ' ').trim();
-        if (text) rows.push({ text, size: sizes.length ? Math.max.apply(null, sizes) : 12 });
-        buf = []; sizes = [];
-      };
-      for (const item of tc.items) {
-        const y = item.transform ? item.transform[5] : 0;
-        if (lastY !== null && Math.abs(y - lastY) > 2.5) flush();
-        buf.push(item.str);
-        if (item.transform) sizes.push(Math.hypot(item.transform[2], item.transform[3]) || 12);
-        lastY = y;
-      }
-      flush();
-      pages.push(rows);
+      pages.push(groupPdfTextItems(tc.items).map(r => ({ text: r.text, size: r.size })));
     }
     return pages;
   }
@@ -18543,7 +18677,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
             c.strokeStyle = '#999';
             c.lineWidth = 1;
             c.strokeRect(x * scale, y * scale, colW * scale, rowH * scale);
-            const txt = String(row[ci] || '').slice(0, 14);
+            const txt = String(row[ci] == null ? '' : row[ci]).slice(0, 14);
             if (txt) {
               c.fillStyle = '#000';
               c.font = '20px "Microsoft YaHei", sans-serif';
@@ -18986,6 +19120,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   function billParseCustomOrder(text) {
     return billText(text).split(/[\s,，;；、|]+/).filter(Boolean);
   }
+  // 数电票号码可达 20 位，超过 Number.MAX_SAFE_INTEGER，不能用 Number 比较
+  function billNumericCompare(x, y) {
+    const a = String(x).replace(/^0+/, '') || '0';
+    const b = String(y).replace(/^0+/, '') || '0';
+    if (a.length !== b.length) return a.length < b.length ? -1 : 1;
+    return a < b ? -1 : (a > b ? 1 : 0);
+  }
   function billNaturalCompare(a, b) {
     const pa = String(a || '').split(/(\d+)/).filter(Boolean);
     const pb = String(b || '').split(/(\d+)/).filter(Boolean);
@@ -18993,8 +19134,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       const x = pa[i] || '', y = pb[i] || '';
       const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
       if (nx && ny) {
-        const d = Number(x) - Number(y);
-        if (d) return d < 0 ? -1 : 1;
+        const d = billNumericCompare(x, y);
+        if (d) return d;
       } else {
         const c = x.toUpperCase().localeCompare(y.toUpperCase());
         if (c) return c < 0 ? -1 : 1;
@@ -19981,9 +20122,9 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     const a = num(amount);
     const t = num(tax);
     if (isTotal === false) {
-      return { total: (a != null && t) ? Math.round((a + t) * 100) / 100 : '', pretax: a == null ? '' : a };
+      return { total: (a != null && t != null) ? Math.round((a + t) * 100) / 100 : '', pretax: a == null ? '' : a };
     }
-    return { total: a == null ? '' : a, pretax: (a != null && t) ? Math.round((a - t) * 100) / 100 : '' };
+    return { total: a == null ? '' : a, pretax: (a != null && t != null) ? Math.round((a - t) * 100) / 100 : '' };
   }
   async function billRecordsToXlsx(records) {
     const detailColumns = ['文件序号', '源文件', '发票类型', '发票代码', '发票号码', '开票日期', '价税合计', '金额（不含税）', '税额', '价税合计（大写）', '购买方', '销售方', '页码', '识别状态', '错误信息'];
@@ -19997,7 +20138,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       fileRows.push([
         idx, rec.file_name, rec.status, rec.invoice_type || '', rec.invoice_number,
         rec.invoice_date, fileAmounts.total, fileAmounts.pretax,
-        billIsSuccess(rec) && rec.tax_amount ? billSafeFloat(rec.tax_amount).toFixed(2) : '',
+        billIsSuccess(rec) && rec.tax_amount != null && rec.tax_amount !== '' ? billSafeFloat(rec.tax_amount).toFixed(2) : '',
         (rec.invoices || []).length, rec.error,
       ]);
       if (billIsSuccess(rec) && (rec.invoices || []).length) {
@@ -22745,7 +22886,7 @@ ${rows}</body></html>`;
           lines.push(`文件大小：${formatBytes(file.size)}`);
           lines.push(`PDF 版本：${verMatch ? verMatch[1] : '未知'}`);
           lines.push(`页数：${doc.getPageCount()}`);
-          lines.push(`是否加密：${doc.isEncrypted ? '是' : '否'}`);
+          lines.push(`是否加密：${pdfReadEncryptInfo(doc) ? '是' : '否'}`);
           lines.push('--- 元数据 ---');
           const meta = [
             ['标题', doc.getTitle()], ['作者', doc.getAuthor()], ['主题', doc.getSubject()],
@@ -24148,6 +24289,8 @@ ${rows}</body></html>`;
   }
 
   function finishPinnedDrag(card) {
+    // 从拖拽结束（而非开始）起屏蔽 click，慢速拖动松手时不会误开工具
+    pinnedClickGuardUntil = performance.now() + 80;
     if (pinnedPlaceholder.parentNode) {
       pinnedPlaceholder.parentNode.insertBefore(card, pinnedPlaceholder);
     }
@@ -24601,6 +24744,14 @@ ${rows}</body></html>`;
     try { node.focus({ preventScroll: true }); } catch (e) { try { node.focus(); } catch (err) { /* ignore */ } }
   }
 
+  function closeBillIfActive() {
+    if (!document.body.classList.contains('bill-app-active')) return;
+    window.dispatchEvent(new CustomEvent('billapp:close'));
+    const billView = $('billAppView');
+    if (billView) billView.hidden = true;
+    document.body.classList.remove('bill-app-active');
+  }
+
   function showHome(restoreScroll, options) {
     if (state.busy && !(options && options.fromRoute)) {
       guardBusyAction();
@@ -24611,12 +24762,7 @@ ${rows}</body></html>`;
       return false;
     }
     // 从票据面板返回时关闭工作台视图和可能打开的弹窗。
-    if (document.body.classList.contains('bill-app-active')) {
-      window.dispatchEvent(new CustomEvent('billapp:close'));
-      const billView = $('billAppView');
-      if (billView) billView.hidden = true;
-      document.body.classList.remove('bill-app-active');
-    }
+    closeBillIfActive();
     closeLightbox();
     releaseAllPreviews();
     workspaceView.hidden = true;
@@ -24697,6 +24843,8 @@ ${rows}</body></html>`;
     }
     const routeOptions = options || {};
     if (!homeView.hidden) homeScrollY = window.scrollY;
+    // 从票据页后退到工具路由时也要收起工作台，否则两套 UI 叠加且路由状态错乱
+    closeBillIfActive();
     closeLightbox();
     releaseAllPreviews();
     // 误点返回后重新进入同一工具时保留已选文件，避免白选一场
@@ -26151,6 +26299,7 @@ ${rows}</body></html>`;
     if (entry.kind === 'image') {
       if (entry.state === 'loading') await entry.promise;
       if (entry.state === 'ready' && entry.url) openLightbox(entry.url, title);
+      else if (entry.state === 'error') showToast('无法预览图片：' + (entry.error || '文件可能已损坏或不受支持'), 'error');
       return;
     }
     if (entry.kind === 'text') {
@@ -26293,7 +26442,7 @@ ${rows}</body></html>`;
     acceptanceTab: 'info', // info | return
     returnTicket: { files: [], results: [], analyses: [], running: false, cancel: false, text: '' },
     invoice: {
-      folder: '', includeSub: false, files: [], sourceFiles: [], records: [], preview: [], previewError: '',
+      folder: '', includeSub: false, files: [], sourceFiles: [], records: [], preview: [], previewError: '', renamedNames: {},
       running: false, merging: false, cancel: false, filterText: '', filterStatus: 'all',
       order: { file: null, file_name: '', sheets: [], candidates: [], selected: null },
       sortNotice: { missing: [], unmatched: [], failed: [], matched: 0, total: 0 },
@@ -26490,7 +26639,10 @@ ${rows}</body></html>`;
         secret_id: raw.secret_id || '', secret_key: raw.secret_key || '',
         cloud_proxy: cloudProxy,
       };
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      // 存储里的 JSON 损坏时不能沿用内存中的旧密钥，否则界面与持久化状态不一致
+      billState.config = { configured: false, secret_id: '', secret_key: '', cloud_proxy: cloudProxy };
+    }
     billQ('secret-id').value = billState.config.secret_id;
     billQ('secret-key').value = billState.config.secret_key;
     billQ('cloud-proxy').value = cloudProxy;
@@ -27125,6 +27277,18 @@ ${rows}</body></html>`;
   }
 
   /* ------------------------------------------------------------- 发票管理 */
+  // 重命名只生成副本，源 File 的名称不会变；缓存命中后要恢复用户改过的显示名
+  function billRestoreRenamedNames(records) {
+    const map = billState.invoice.renamedNames || {};
+    for (const rec of records || []) {
+      const newName = rec.file && map[rec.file.name];
+      if (newName) {
+        rec.file_name = newName;
+        rec.path = newName;
+        rec.from_cache = false;
+      }
+    }
+  }
   function billSetInvoiceFiles(files, label) {
     const inv = billState.invoice;
     if (inv.running || inv.merging) return;
@@ -27144,6 +27308,7 @@ ${rows}</body></html>`;
       record._billOrder = order;
       return record;
     });
+    billRestoreRenamedNames(inv.records);
     inv.preview = [];
     inv.filterText = '';
     inv.filterStatus = 'all';
@@ -27243,8 +27408,14 @@ ${rows}</body></html>`;
     const success = records.filter(r => r.status === '识别成功');
     const cached = success.filter(r => r.from_cache).length;
     const local = records.filter(r => ['本地解析', '号码已提取'].includes(r.status)).length;
+    // 旧票二维码金额是不含税，OCR 金额是价税合计；先统一到价税合计再相加
+    const totalOf = r => {
+      const a = Number(r.amount) || 0;
+      if (r.amount_is_total === false) return Math.round((a + (Number(r.tax_amount) || 0)) * 100) / 100;
+      return a;
+    };
     const total = records.filter(r => r.status === '识别成功' || (r.status === '本地解析' && Number(r.amount)))
-      .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+      .reduce((s, r) => s + totalOf(r), 0);
     billQ('invoice-summary').textContent = `文件 ${records.length} 个 · 已识别 ${success.length}`
       + (cached ? ` · 缓存 ${cached}` : '') + (local ? ` · 本地解析 ${local}` : '')
       + ` · 合计 ¥${billFormatAmount(total)}`;
@@ -27554,6 +27725,7 @@ ${rows}</body></html>`;
         ocrData: cloud ? (ocrForAllRecords ? ocrList[Number.isInteger(r._billOrder) ? r._billOrder : i] : ocrList[cursor]) : null,
         cloudConfig: useCloudApi ? billState.config : null,
       });
+      billRestoreRenamedNames([rec]);
       inv.records[i] = rec;
       if (Number.isInteger(r._billOrder)) rec._billOrder = r._billOrder;
       processed++;
@@ -27624,7 +27796,13 @@ ${rows}</body></html>`;
         .concat(plan.map(p => `${p.old_name} → ${p.new_name}`)).join('\r\n');
       const zip = await billRenamedZip(plan, report);
       triggerDownload(zip, '发票重命名副本.zip');
-      plan.forEach(p => { p.record.file_name = p.new_name; p.record.path = p.new_name; p.record.from_cache = false; });
+      plan.forEach(p => {
+        p.record.file_name = p.new_name;
+        p.record.path = p.new_name;
+        p.record.from_cache = false;
+        // 源 File 名称不变，缓存按原名命中；记住映射以便再次解析时恢复显示名
+        if (p.record.file && p.record.file.name) inv.renamedNames[p.record.file.name] = p.new_name;
+      });
       billRefreshPreview();
       billToast(`已生成 ${changed} 个重命名副本（ZIP 下载）`, 'success', 5200);
     } catch (e) {
@@ -28271,7 +28449,9 @@ ${rows}</body></html>`;
     for (const cell of row) {
       const text = String(cell == null ? '' : cell).replace(/[\s\u3000]/g, '');
       if (!text || text.length > 6) continue;
-      if (/^(合计|小计|总计|本页合计|本页小计|累计|以上合计|总金额)/.test(text)) return true;
+      // 只匹配纯粹的汇总标签；「合计金额」这类业务字段不能当成表尾整行跳过
+      if (/^(合计|小计|总计|本页合计|本页小计|累计|以上合计)$/.test(text)) return true;
+      if (/^总金额[\d.,元]/.test(text)) return true;
     }
     return false;
   }
@@ -28473,8 +28653,9 @@ ${rows}</body></html>`;
       if (!sheet) return null;
       return {
         name,
-        text: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: false }),
-        raw: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: false }),
+        // 两数组必须按同一行号对齐；blankrows:false 会按各自的值删行，公式显示为空时会错位
+        text: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: true }),
+        raw: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: true }),
       };
     };
     const scoreOfSheet = data => {
@@ -29150,8 +29331,11 @@ ${rows}</body></html>`;
     compare: billCompareRun,
     setCompareFiles(files) {
       if (billState.compare.running) return false;
-      ['tax', 'k3', 'hbs'].forEach(kind => billCompareSetFile(kind, files && files[kind]));
-      return true;
+      let ok = true;
+      ['tax', 'k3', 'hbs'].forEach(kind => {
+        if (!billCompareSetFile(kind, files && files[kind])) ok = false;
+      });
+      return ok;
     },
   };
   window.addEventListener('billapp:open', event => {

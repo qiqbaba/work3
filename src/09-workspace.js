@@ -40,6 +40,14 @@
     try { node.focus({ preventScroll: true }); } catch (e) { try { node.focus(); } catch (err) { /* ignore */ } }
   }
 
+  function closeBillIfActive() {
+    if (!document.body.classList.contains('bill-app-active')) return;
+    window.dispatchEvent(new CustomEvent('billapp:close'));
+    const billView = $('billAppView');
+    if (billView) billView.hidden = true;
+    document.body.classList.remove('bill-app-active');
+  }
+
   function showHome(restoreScroll, options) {
     if (state.busy && !(options && options.fromRoute)) {
       guardBusyAction();
@@ -50,12 +58,7 @@
       return false;
     }
     // 从票据面板返回时关闭工作台视图和可能打开的弹窗。
-    if (document.body.classList.contains('bill-app-active')) {
-      window.dispatchEvent(new CustomEvent('billapp:close'));
-      const billView = $('billAppView');
-      if (billView) billView.hidden = true;
-      document.body.classList.remove('bill-app-active');
-    }
+    closeBillIfActive();
     closeLightbox();
     releaseAllPreviews();
     workspaceView.hidden = true;
@@ -136,6 +139,8 @@
     }
     const routeOptions = options || {};
     if (!homeView.hidden) homeScrollY = window.scrollY;
+    // 从票据页后退到工具路由时也要收起工作台，否则两套 UI 叠加且路由状态错乱
+    closeBillIfActive();
     closeLightbox();
     releaseAllPreviews();
     // 误点返回后重新进入同一工具时保留已选文件，避免白选一场

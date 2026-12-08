@@ -364,6 +364,50 @@
     return rects;
   }
 
+  // 在像素域做盒式模糊：putImageData 直接替换像素，不会把未模糊原图留在下面，
+  // 也不依赖浏览器是否实现 ctx.filter。
+  function boxBlurPixels(src, w, h, radius) {
+    const rad = Math.max(1, Math.min(32, Math.round(radius || 8), Math.floor(Math.min(w, h) / 2) || 1));
+    let input = new Uint8ClampedArray(src);
+    const tmp = new Uint8ClampedArray(src.length);
+    const out = new Uint8ClampedArray(src.length);
+    const pass = (horizontal) => {
+      const len = horizontal ? w : h;
+      const lines = horizontal ? h : w;
+      for (let line = 0; line < lines; line++) {
+        for (let pos = 0; pos < len; pos++) {
+          let sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+          for (let k = -rad; k <= rad; k++) {
+            const p = pos + k;
+            if (p < 0 || p >= len) continue;
+            const i = (horizontal ? line * w + p : p * w + line) * 4;
+            sr += input[i]; sg += input[i + 1]; sb += input[i + 2]; sa += input[i + 3]; n++;
+          }
+          const o = (horizontal ? line * w + pos : pos * w + line) * 4;
+          tmp[o] = sr / n; tmp[o + 1] = sg / n; tmp[o + 2] = sb / n; tmp[o + 3] = sa / n;
+        }
+      }
+      input = tmp;
+    };
+    pass(true);
+    // 第二次 pass 需要以 tmp 为输入、写入 out
+    const len = h, lines = w;
+    for (let line = 0; line < lines; line++) {
+      for (let pos = 0; pos < len; pos++) {
+        let sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+        for (let k = -rad; k <= rad; k++) {
+          const p = pos + k;
+          if (p < 0 || p >= len) continue;
+          const i = (p * w + line) * 4;
+          sr += tmp[i]; sg += tmp[i + 1]; sb += tmp[i + 2]; sa += tmp[i + 3]; n++;
+        }
+        const o = (pos * w + line) * 4;
+        out[o] = sr / n; out[o + 1] = sg / n; out[o + 2] = sb / n; out[o + 3] = sa / n;
+      }
+    }
+    return out;
+  }
+
   function applyMosaicRegions(canvas, rects, opts) {
     const cfg = opts || {};
     const mode = cfg.mode || 'mosaic';
@@ -373,19 +417,9 @@
         c.fillStyle = cfg.color || '#000000';
         c.fillRect(r.x, r.y, r.w, r.h);
       } else if (mode === 'blur') {
-        const copy = document.createElement('canvas');
-        copy.width = r.w;
-        copy.height = r.h;
-        copy.getContext('2d').drawImage(canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-        c.save();
-        c.beginPath();
-        c.rect(r.x, r.y, r.w, r.h);
-        c.clip();
-        c.drawImage(copy, r.x, r.y);
-        c.filter = `blur(${Math.max(1, cfg.blur || 8)}px)`;
-        c.drawImage(copy, r.x, r.y);
-        c.filter = 'none';
-        c.restore();
+        const img = c.getImageData(r.x, r.y, r.w, r.h);
+        img.data.set(boxBlurPixels(img.data, r.w, r.h, Math.max(1, cfg.blur || 8)));
+        c.putImageData(img, r.x, r.y);
       } else {
         const block = Math.max(2, Math.round(cfg.block || 12));
         const img = c.getImageData(r.x, r.y, r.w, r.h);
@@ -466,18 +500,20 @@
     const db = bFit.getContext('2d').getImageData(0, 0, w, h).data;
     const img = c.createImageData(w, h);
     const d = img.data;
-    const limit = Math.max(0, tolerance || 0) * 3;
+    const limit = Math.max(0, tolerance || 0) * 4;
     let changed = 0;
     for (let i = 0; i < d.length; i += 4) {
-      const delta = Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]);
+      const delta = Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1])
+        + Math.abs(da[i + 2] - db[i + 2]) + Math.abs(da[i + 3] - db[i + 3]);
       if (delta > limit) {
         d[i] = 255; d[i + 1] = 64; d[i + 2] = 64;
+        d[i + 3] = 255;
         changed++;
       } else {
         const gray = Math.round((da[i] + da[i + 1] + da[i + 2]) / 3);
         d[i] = d[i + 1] = d[i + 2] = gray;
+        d[i + 3] = da[i + 3];
       }
-      d[i + 3] = 255;
     }
     c.putImageData(img, 0, 0);
     return { canvas: out, changed, total: w * h };

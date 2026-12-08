@@ -150,6 +150,7 @@ if (target === 'selftest.html') {
   if (!/FAIL=0/.test(result.summary || '')) failures.push('SUMMARY: ' + result.summary);
 } else {
   for (const e of (result.errors || [])) failures.push('SMOKE: ' + e);
+  for (const a of (result.alerts || [])) failures.push('SMOKE ALERT: ' + a);
   // 工具会持续新增，只校验已集成的工具集仍然完整渲染（基线 79 项）
   if (result.cards < 79) failures.push('SMOKE: 工具卡数量=' + result.cards);
   if (result.renderOk !== true) failures.push('SMOKE: PDF.js 渲染失败');

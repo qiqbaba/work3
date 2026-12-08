@@ -516,7 +516,15 @@
   /* ---- 压到指定体积：先在原尺寸上二分质量，仍超标再等比缩小重试 ---- */
   async function compressCanvasToTarget(canvas, targetBytes, format) {
     const mime = format === 'webp' ? 'image/webp' : 'image/jpeg';
-    const encode = (cv, q) => canvasToBlob(cv, mime, Math.min(1, Math.max(0.05, q / 100)));
+    // canvas.toBlob 在不支持 WebP 时会静默回退 PNG，文件名却仍是 .webp
+    if (format === 'webp' && !imageExportSupported('webp')) {
+      throw new Error('当前浏览器不支持导出 WebP，请改用 JPG');
+    }
+    const encode = async (cv, q) => {
+      const blob = await canvasToBlob(cv, mime, Math.min(1, Math.max(0.05, q / 100)));
+      if (blob && blob.type && blob.type !== mime) throw new Error('当前浏览器不支持导出 WebP，请改用 JPG');
+      return blob;
+    };
     let scale = 1;
     let fallback = null;
     for (let round = 0; round < 9; round++) {

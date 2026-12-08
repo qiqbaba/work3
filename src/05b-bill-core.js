@@ -382,6 +382,13 @@
   function billParseCustomOrder(text) {
     return billText(text).split(/[\s,，;；、|]+/).filter(Boolean);
   }
+  // 数电票号码可达 20 位，超过 Number.MAX_SAFE_INTEGER，不能用 Number 比较
+  function billNumericCompare(x, y) {
+    const a = String(x).replace(/^0+/, '') || '0';
+    const b = String(y).replace(/^0+/, '') || '0';
+    if (a.length !== b.length) return a.length < b.length ? -1 : 1;
+    return a < b ? -1 : (a > b ? 1 : 0);
+  }
   function billNaturalCompare(a, b) {
     const pa = String(a || '').split(/(\d+)/).filter(Boolean);
     const pb = String(b || '').split(/(\d+)/).filter(Boolean);
@@ -389,8 +396,8 @@
       const x = pa[i] || '', y = pb[i] || '';
       const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
       if (nx && ny) {
-        const d = Number(x) - Number(y);
-        if (d) return d < 0 ? -1 : 1;
+        const d = billNumericCompare(x, y);
+        if (d) return d;
       } else {
         const c = x.toUpperCase().localeCompare(y.toUpperCase());
         if (c) return c < 0 ? -1 : 1;
@@ -1377,9 +1384,9 @@
     const a = num(amount);
     const t = num(tax);
     if (isTotal === false) {
-      return { total: (a != null && t) ? Math.round((a + t) * 100) / 100 : '', pretax: a == null ? '' : a };
+      return { total: (a != null && t != null) ? Math.round((a + t) * 100) / 100 : '', pretax: a == null ? '' : a };
     }
-    return { total: a == null ? '' : a, pretax: (a != null && t) ? Math.round((a - t) * 100) / 100 : '' };
+    return { total: a == null ? '' : a, pretax: (a != null && t != null) ? Math.round((a - t) * 100) / 100 : '' };
   }
   async function billRecordsToXlsx(records) {
     const detailColumns = ['文件序号', '源文件', '发票类型', '发票代码', '发票号码', '开票日期', '价税合计', '金额（不含税）', '税额', '价税合计（大写）', '购买方', '销售方', '页码', '识别状态', '错误信息'];
@@ -1393,7 +1400,7 @@
       fileRows.push([
         idx, rec.file_name, rec.status, rec.invoice_type || '', rec.invoice_number,
         rec.invoice_date, fileAmounts.total, fileAmounts.pretax,
-        billIsSuccess(rec) && rec.tax_amount ? billSafeFloat(rec.tax_amount).toFixed(2) : '',
+        billIsSuccess(rec) && rec.tax_amount != null && rec.tax_amount !== '' ? billSafeFloat(rec.tax_amount).toFixed(2) : '',
         (rec.invoices || []).length, rec.error,
       ]);
       if (billIsSuccess(rec) && (rec.invoices || []).length) {

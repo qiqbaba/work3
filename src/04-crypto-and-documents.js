@@ -34,9 +34,11 @@
     return out;
   }
   function secureRandom(n) {
+    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+      throw new Error('当前环境缺少安全随机数生成器，无法进行加密操作');
+    }
     const out = new Uint8Array(n);
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(out);
-    else for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
+    crypto.getRandomValues(out);
     return out;
   }
   function u32le(n) {
@@ -309,13 +311,12 @@
     return out;
   }
   function aesPkcs7Unpad(data) {
-    if (!data.length) return data;
+    if (!data.length) throw new Error('加密数据为空，无法解密');
     const pad = data[data.length - 1];
-    // 只判断长度不够：末字节恰好在 1..16 的损坏数据会被静默截掉一段。
-    // 必须全部 pad 个字节都等于 pad 才是合法 PKCS#7 填充，否则原样返回。
-    if (pad < 1 || pad > 16 || pad > data.length) return data;
+    // 必须全部 pad 个字节都等于 pad 才是合法 PKCS#7 填充；否则明确报错而不是把垃圾当正文
+    if (pad < 1 || pad > 16 || pad > data.length) throw new Error('加密数据填充无效，文件损坏或密码错误');
     for (let i = data.length - pad; i < data.length; i++) {
-      if (data[i] !== pad) return data;
+      if (data[i] !== pad) throw new Error('加密数据填充无效，文件损坏或密码错误');
     }
     return data.subarray(0, data.length - pad);
   }
@@ -529,28 +530,57 @@
       if (transformed !== obj) doc.context.assign(ref, transformed);
     }
   }
+  // PDF 2.0 标准安全处理器：V=5 / R=6 / AES-256，替代过时的 RC4-128
   function pdfEncryptDoc(doc, userPwd) {
-    const ownerPwd = userPwd;
     const ti = doc.context.trailerInfo;
     const id1 = secureRandom(16), id2 = secureRandom(16);
     const idArr = PDFLib.PDFArray.withContext(doc.context);
     idArr.push(PDFLib.PDFHexString.of(bytesToHex(id1)));
     idArr.push(PDFLib.PDFHexString.of(bytesToHex(id2)));
     ti.ID = idArr;
-    const R = 3, V = 2, keyLen = 16, P = -4;
-    const O = pdfOValue(pdfOKey(ownerPwd, R, keyLen), userPwd, R);
-    const fileKey = pdfR234FileKey(userPwd, O, P, id1, R, keyLen, true);
-    const U = pdfUValue(fileKey, R, id1);
-    const info = { V, R, P, O, U, ID1: id1, keyLen, metaEnc: true, cfm: 'V2', fileKey };
+
+    const P = -4;
+    // 调用方传入的是 latin1 字节；也兼容直接传字符串
+    const pwdBytes = typeof userPwd === 'string' ? utf8ToBytes(userPwd)
+      : (userPwd instanceof Uint8Array ? userPwd : utf8ToBytes(String(userPwd == null ? '' : userPwd)));
+    const pwd = pwdBytes.subarray(0, 127);
+    const fileKey = secureRandom(32);
+    const userValSalt = secureRandom(8), userKeySalt = secureRandom(8);
+    const ownerValSalt = secureRandom(8), ownerKeySalt = secureRandom(8);
+    const empty = new Uint8Array(0);
+    const U = concatBytes([pdfHash56(6, pwd, userValSalt, empty), userValSalt, userKeySalt]);
+    const UE = aesCbcEncrypt(pdfHash56(6, pwd, userKeySalt, empty), new Uint8Array(16), fileKey);
+    const O = concatBytes([pdfHash56(6, pwd, ownerValSalt, U), ownerValSalt, ownerKeySalt]);
+    const OE = aesCbcEncrypt(pdfHash56(6, pwd, ownerKeySalt, U), new Uint8Array(16), fileKey);
+    // PDF 2.0 要求 /Perms：P（小端）+ 12 字节任意值，用 fileKey 以 AES-256 ECB 加密
+    const permsPlain = concatBytes([u32le(P >>> 0), secureRandom(12)]);
+    const Perms = aesCbcEncrypt(fileKey, new Uint8Array(16), permsPlain);
+
+    const info = { V: 5, R: 6, P, O, U, OE, UE, Perms, ID1: id1, keyLen: 32, metaEnc: true, cfm: 'AESV3', fileKey };
     pdfCryptWalk(doc, info, true);
+
     const enc = PDFLib.PDFDict.withContext(doc.context);
     enc.set(PDFLib.PDFName.of('Filter'), PDFLib.PDFName.of('Standard'));
-    enc.set(PDFLib.PDFName.of('V'), PDFLib.PDFNumber.of(V));
-    enc.set(PDFLib.PDFName.of('R'), PDFLib.PDFNumber.of(R));
-    enc.set(PDFLib.PDFName.of('Length'), PDFLib.PDFNumber.of(128));
+    enc.set(PDFLib.PDFName.of('V'), PDFLib.PDFNumber.of(5));
+    enc.set(PDFLib.PDFName.of('R'), PDFLib.PDFNumber.of(6));
+    enc.set(PDFLib.PDFName.of('Length'), PDFLib.PDFNumber.of(256));
     enc.set(PDFLib.PDFName.of('P'), PDFLib.PDFNumber.of(P));
     enc.set(PDFLib.PDFName.of('O'), PDFLib.PDFHexString.of(bytesToHex(O)));
     enc.set(PDFLib.PDFName.of('U'), PDFLib.PDFHexString.of(bytesToHex(U)));
+    enc.set(PDFLib.PDFName.of('OE'), PDFLib.PDFHexString.of(bytesToHex(OE)));
+    enc.set(PDFLib.PDFName.of('UE'), PDFLib.PDFHexString.of(bytesToHex(UE)));
+    enc.set(PDFLib.PDFName.of('Perms'), PDFLib.PDFHexString.of(bytesToHex(Perms)));
+    enc.set(PDFLib.PDFName.of('EncryptMetadata'), PDFLib.PDFBool.True);
+    const stdCf = PDFLib.PDFDict.withContext(doc.context);
+    stdCf.set(PDFLib.PDFName.of('CFM'), PDFLib.PDFName.of('AESV3'));
+    stdCf.set(PDFLib.PDFName.of('AuthEvent'), PDFLib.PDFName.of('DocOpen'));
+    stdCf.set(PDFLib.PDFName.of('Length'), PDFLib.PDFNumber.of(32));
+    const cf = PDFLib.PDFDict.withContext(doc.context);
+    cf.set(PDFLib.PDFName.of('StdCF'), stdCf);
+    enc.set(PDFLib.PDFName.of('CF'), cf);
+    enc.set(PDFLib.PDFName.of('StmF'), PDFLib.PDFName.of('StdCF'));
+    enc.set(PDFLib.PDFName.of('StrF'), PDFLib.PDFName.of('StdCF'));
+    enc.set(PDFLib.PDFName.of('EFF'), PDFLib.PDFName.of('StdCF'));
     ti.Encrypt = doc.context.register(enc);
   }
 
@@ -567,8 +597,10 @@
     zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
     zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
     let body = '';
+    const textRuns = value => String(value).split('\n').map((line, li) => (li ? '<w:br/>' : '')
+      + line.split('\t').map(part => '<w:t xml:space="preserve">' + xmlEsc(part) + '</w:t>').join('<w:tab/>')).join('');
     pages.forEach((lines, pi) => {
-      for (const ln of lines) body += '<w:p><w:r><w:t xml:space="preserve">' + xmlEsc(ln) + '</w:t></w:r></w:p>';
+      for (const ln of lines) body += '<w:p><w:r>' + textRuns(ln) + '</w:r></w:p>';
       if (pi < pages.length - 1) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
     });
     zip.file('word/document.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body + '</w:body></w:document>');
@@ -607,6 +639,8 @@
       for (const node of p.getElementsByTagName('*')) {
         const tag = node.tagName.split(':').pop();
         if (tag === 't') text += node.textContent;
+        else if (tag === 'tab') text += '\t';
+        else if (tag === 'br' || tag === 'cr') text += '\n';
         else if (tag === 'b') bold = true;
         else if (tag === 'sz') size = parseInt(node.getAttribute('w:val'), 10) || 0;
         else if (tag === 'jc') align = node.getAttribute('w:val') || '';
@@ -656,8 +690,12 @@
     for (let si = 0; si < sheetEls.length; si++) {
       const name = sheetEls[si].getAttribute('name') || ('Sheet' + (si + 1));
       const rid = sheetEls[si].getAttribute('r:id') || sheetEls[si].getAttribute('r:Id');
-      const target = relMap[rid] || ('worksheets/sheet' + (si + 1) + '.xml');
-      const entry = zip.file('xl/' + target.replace(/^\//, '')) || zip.file('xl/worksheets/sheet' + (si + 1) + '.xml');
+      // 合法 XLSX 的 Target 可能是 /xl/...、xl/...、./worksheets/...，统一解析为包内路径
+      const rawTarget = String(relMap[rid] || ('worksheets/sheet' + (si + 1) + '.xml'));
+      let relTarget = rawTarget.replace(/\\/g, '/').replace(/^\.?\//, '');
+      if (/^https?:\/\//i.test(rawTarget)) relTarget = '';
+      if (relTarget && !/^xl\//i.test(relTarget)) relTarget = 'xl/' + relTarget;
+      const entry = (relTarget && zip.file(relTarget)) || zip.file('xl/worksheets/sheet' + (si + 1) + '.xml');
       if (!entry) continue;
       const wsDom = new DOMParser().parseFromString(await entry.async('string'), 'application/xml');
       const grid = [];
@@ -773,24 +811,43 @@
     c.fillRect(0, 0, cv.width, cv.height);
     return { cv, c, scale };
   }
+  // 先按基线聚类，再按 x 排序；列间用制表符分隔，避免表格多列被拼成一段
+  function groupPdfTextItems(items) {
+    const rows = [];
+    for (const item of items || []) {
+      if (typeof item.str !== 'string' || !item.str) continue;
+      const tf = item.transform || [1, 0, 0, 1, 0, 0];
+      const x = tf[4] || 0, y = tf[5] || 0;
+      const size = Math.hypot(tf[2] || 0, tf[3] || 0) || 12;
+      let row = null, best = Infinity;
+      for (const r of rows) {
+        const d = Math.abs(r.y - y);
+        if (d <= 2.5 && d < best) { best = d; row = r; }
+      }
+      if (!row) { row = { y, parts: [] }; rows.push(row); }
+      row.parts.push({ x, str: item.str, width: item.width || 0, size });
+    }
+    return rows.map(row => {
+      row.parts.sort((a, b) => a.x - b.x);
+      let text = '', lastEnd = null;
+      for (const part of row.parts) {
+        if (lastEnd != null && part.x - lastEnd > Math.max(3, part.width * 0.8)) text += '\t';
+        text += part.str;
+        lastEnd = part.x + part.width;
+      }
+      return {
+        y: row.y,
+        text: text.replace(/[ \u00A0]+/g, ' ').trim(),
+        size: row.parts.reduce((m, p) => Math.max(m, p.size), 12),
+      };
+    });
+  }
   async function pdfPageLines(file) {
     const doc = await loadPdfjsDoc(file);
     const out = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
-      const lines = [];
-      let lastY = null, buf = [];
-      for (const item of tc.items) {
-        const y = item.transform ? item.transform[5] : 0;
-        if (lastY !== null && Math.abs(y - lastY) > 2.5) {
-          lines.push(buf.join('').replace(/\s+/g, ' ').trim());
-          buf = [];
-        }
-        buf.push(item.str);
-        lastY = y;
-      }
-      if (buf.length) lines.push(buf.join('').replace(/\s+/g, ' ').trim());
-      out.push(lines.filter(l => l !== ''));
+      out.push(groupPdfTextItems(tc.items).map(r => r.text).filter(Boolean));
     }
     return out;
   }
@@ -903,22 +960,7 @@
     const pages = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
-      const rows = [];
-      let lastY = null, buf = [], sizes = [];
-      const flush = () => {
-        const text = buf.join('').replace(/\s+/g, ' ').trim();
-        if (text) rows.push({ text, size: sizes.length ? Math.max.apply(null, sizes) : 12 });
-        buf = []; sizes = [];
-      };
-      for (const item of tc.items) {
-        const y = item.transform ? item.transform[5] : 0;
-        if (lastY !== null && Math.abs(y - lastY) > 2.5) flush();
-        buf.push(item.str);
-        if (item.transform) sizes.push(Math.hypot(item.transform[2], item.transform[3]) || 12);
-        lastY = y;
-      }
-      flush();
-      pages.push(rows);
+      pages.push(groupPdfTextItems(tc.items).map(r => ({ text: r.text, size: r.size })));
     }
     return pages;
   }
@@ -1076,7 +1118,7 @@
             c.strokeStyle = '#999';
             c.lineWidth = 1;
             c.strokeRect(x * scale, y * scale, colW * scale, rowH * scale);
-            const txt = String(row[ci] || '').slice(0, 14);
+            const txt = String(row[ci] == null ? '' : row[ci]).slice(0, 14);
             if (txt) {
               c.fillStyle = '#000';
               c.font = '20px "Microsoft YaHei", sans-serif';

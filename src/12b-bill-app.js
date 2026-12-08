@@ -31,7 +31,7 @@
     acceptanceTab: 'info', // info | return
     returnTicket: { files: [], results: [], analyses: [], running: false, cancel: false, text: '' },
     invoice: {
-      folder: '', includeSub: false, files: [], sourceFiles: [], records: [], preview: [], previewError: '',
+      folder: '', includeSub: false, files: [], sourceFiles: [], records: [], preview: [], previewError: '', renamedNames: {},
       running: false, merging: false, cancel: false, filterText: '', filterStatus: 'all',
       order: { file: null, file_name: '', sheets: [], candidates: [], selected: null },
       sortNotice: { missing: [], unmatched: [], failed: [], matched: 0, total: 0 },
@@ -228,7 +228,10 @@
         secret_id: raw.secret_id || '', secret_key: raw.secret_key || '',
         cloud_proxy: cloudProxy,
       };
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      // 存储里的 JSON 损坏时不能沿用内存中的旧密钥，否则界面与持久化状态不一致
+      billState.config = { configured: false, secret_id: '', secret_key: '', cloud_proxy: cloudProxy };
+    }
     billQ('secret-id').value = billState.config.secret_id;
     billQ('secret-key').value = billState.config.secret_key;
     billQ('cloud-proxy').value = cloudProxy;
@@ -863,6 +866,18 @@
   }
 
   /* ------------------------------------------------------------- 发票管理 */
+  // 重命名只生成副本，源 File 的名称不会变；缓存命中后要恢复用户改过的显示名
+  function billRestoreRenamedNames(records) {
+    const map = billState.invoice.renamedNames || {};
+    for (const rec of records || []) {
+      const newName = rec.file && map[rec.file.name];
+      if (newName) {
+        rec.file_name = newName;
+        rec.path = newName;
+        rec.from_cache = false;
+      }
+    }
+  }
   function billSetInvoiceFiles(files, label) {
     const inv = billState.invoice;
     if (inv.running || inv.merging) return;
@@ -882,6 +897,7 @@
       record._billOrder = order;
       return record;
     });
+    billRestoreRenamedNames(inv.records);
     inv.preview = [];
     inv.filterText = '';
     inv.filterStatus = 'all';
@@ -981,8 +997,14 @@
     const success = records.filter(r => r.status === '识别成功');
     const cached = success.filter(r => r.from_cache).length;
     const local = records.filter(r => ['本地解析', '号码已提取'].includes(r.status)).length;
+    // 旧票二维码金额是不含税，OCR 金额是价税合计；先统一到价税合计再相加
+    const totalOf = r => {
+      const a = Number(r.amount) || 0;
+      if (r.amount_is_total === false) return Math.round((a + (Number(r.tax_amount) || 0)) * 100) / 100;
+      return a;
+    };
     const total = records.filter(r => r.status === '识别成功' || (r.status === '本地解析' && Number(r.amount)))
-      .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+      .reduce((s, r) => s + totalOf(r), 0);
     billQ('invoice-summary').textContent = `文件 ${records.length} 个 · 已识别 ${success.length}`
       + (cached ? ` · 缓存 ${cached}` : '') + (local ? ` · 本地解析 ${local}` : '')
       + ` · 合计 ¥${billFormatAmount(total)}`;
@@ -1292,6 +1314,7 @@
         ocrData: cloud ? (ocrForAllRecords ? ocrList[Number.isInteger(r._billOrder) ? r._billOrder : i] : ocrList[cursor]) : null,
         cloudConfig: useCloudApi ? billState.config : null,
       });
+      billRestoreRenamedNames([rec]);
       inv.records[i] = rec;
       if (Number.isInteger(r._billOrder)) rec._billOrder = r._billOrder;
       processed++;
@@ -1362,7 +1385,13 @@
         .concat(plan.map(p => `${p.old_name} → ${p.new_name}`)).join('\r\n');
       const zip = await billRenamedZip(plan, report);
       triggerDownload(zip, '发票重命名副本.zip');
-      plan.forEach(p => { p.record.file_name = p.new_name; p.record.path = p.new_name; p.record.from_cache = false; });
+      plan.forEach(p => {
+        p.record.file_name = p.new_name;
+        p.record.path = p.new_name;
+        p.record.from_cache = false;
+        // 源 File 名称不变，缓存按原名命中；记住映射以便再次解析时恢复显示名
+        if (p.record.file && p.record.file.name) inv.renamedNames[p.record.file.name] = p.new_name;
+      });
       billRefreshPreview();
       billToast(`已生成 ${changed} 个重命名副本（ZIP 下载）`, 'success', 5200);
     } catch (e) {
@@ -2009,7 +2038,9 @@
     for (const cell of row) {
       const text = String(cell == null ? '' : cell).replace(/[\s\u3000]/g, '');
       if (!text || text.length > 6) continue;
-      if (/^(合计|小计|总计|本页合计|本页小计|累计|以上合计|总金额)/.test(text)) return true;
+      // 只匹配纯粹的汇总标签；「合计金额」这类业务字段不能当成表尾整行跳过
+      if (/^(合计|小计|总计|本页合计|本页小计|累计|以上合计)$/.test(text)) return true;
+      if (/^总金额[\d.,元]/.test(text)) return true;
     }
     return false;
   }
@@ -2211,8 +2242,9 @@
       if (!sheet) return null;
       return {
         name,
-        text: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: false }),
-        raw: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: false }),
+        // 两数组必须按同一行号对齐；blankrows:false 会按各自的值删行，公式显示为空时会错位
+        text: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: true }),
+        raw: XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '', blankrows: true }),
       };
     };
     const scoreOfSheet = data => {
@@ -2888,8 +2920,11 @@
     compare: billCompareRun,
     setCompareFiles(files) {
       if (billState.compare.running) return false;
-      ['tax', 'k3', 'hbs'].forEach(kind => billCompareSetFile(kind, files && files[kind]));
-      return true;
+      let ok = true;
+      ['tax', 'k3', 'hbs'].forEach(kind => {
+        if (!billCompareSetFile(kind, files && files[kind])) ok = false;
+      });
+      return ok;
     },
   };
   window.addEventListener('billapp:open', event => {
