@@ -2182,7 +2182,7 @@
     await T.billApp.checkReturnTicket();
     eq(billEl('return-summary-files').textContent, '2 / 2', '票据识别成功数');
     eq(billEl('return-summary-total').textContent, '4', '汇总流转主体数');
-    eq(billEl('return-summary-duplicates').textContent, '2', '重复公司数');
+    eq(billEl('return-summary-duplicates').textContent, '0', '重复公司数（不跨票据合并）');
     assert(billEl('return-results').textContent.includes('甲公司'), '检测结果渲染');
     eq(T.billApp.state.returnTicket.results.length, 2, '每个文件一条识别结果');
     arrEq(T.billApp.state.returnTicket.results.map(r => r.companies.length), [2, 2], '每张票据抽取的主体数');

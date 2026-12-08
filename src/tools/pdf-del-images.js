@@ -9,6 +9,17 @@
         const out = [];
         for (const file of ctx.files) {
           const doc = await loadPdfDoc(file);
+          let inlineImages = 0;
+          // 资源替换只能删除 XObject 图片；内联图片在内容流里，检测到后明确提示，
+          // 避免只删除部分图片却显示“已完成”而让用户误以为全部清除。
+          try {
+            const pdfjsDoc = await loadPdfjsDoc(file);
+            for (let pageNo = 1; pageNo <= pdfjsDoc.numPages; pageNo++) {
+              const opList = await (await pdfjsDoc.getPage(pageNo)).getOperatorList();
+              inlineImages += opList.fnArray.filter(fn => fn === pdfjsLib.OPS.paintInlineImageXObject).length;
+            }
+            if (typeof pdfjsDoc.destroy === 'function') await pdfjsDoc.destroy();
+          } catch (e) { /* 预览解析失败不影响资源型图片清理 */ }
           const total = doc.getPageCount();
           const pages = parsePageRanges(ctx.get('range'), total);
           let removed = 0;
@@ -81,7 +92,7 @@
           out.push({
             name: `${baseName(file.name)}_删图.pdf`,
             blob: bytesToBlob(await doc.save(), 'application/pdf'),
-            meta: `已删除 ${removed} 张图片`
+            meta: `已删除 ${removed} 张图片${inlineImages ? `；另有 ${inlineImages} 张内联图片无法通过资源替换删除，请先进行扁平化处理` : ''}`
           });
         }
         return out;

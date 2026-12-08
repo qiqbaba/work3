@@ -64,8 +64,8 @@
   function billStatusInfo(status) {
     if (status === '识别成功') return 'bill-status-success';
     if (status === '识别失败') return 'bill-status-failed';
-    if (status === '本地解析' || status === '号码已提取' || status === '本地解析中') return 'bill-status-local';
     if (status === '识别中' || status === '本地解析中') return 'bill-status-running';
+    if (status === '本地解析' || status === '号码已提取') return 'bill-status-local';
     return 'bill-status-pending';
   }
   function billSetStatus(prefix, text) {
@@ -701,7 +701,7 @@
           if (cloudErr) error = cloudErr;
           else companies = billExtractCompaniesFromOcrData(data);
         } else {
-          const analysis = await billAnalyzeFile(file, false);
+          const analysis = await billAnalyzeFile(file, false, { allPages: true });
           if (analysis.error) error = analysis.error;
           else {
             companies = billParseEndorsementChain(analysis.text, { strict: true });
@@ -875,10 +875,12 @@
     list = list.slice().sort((a, b) => billNaturalCompare(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
     inv.files = list;
     inv.folder = label || '所选文件';
-    inv.records = list.map(file => {
+    inv.records = list.map((file, order) => {
       const hit = billCacheGet(file);
       const rec = billEmptyRecord(file);
-      return hit ? { ...rec, ...hit, file, path: file.name, file_name: file.name, from_cache: true } : rec;
+      const record = hit ? { ...rec, ...hit, file, path: file.name, file_name: file.name, from_cache: true } : rec;
+      record._billOrder = order;
+      return record;
     });
     inv.preview = [];
     inv.filterText = '';
@@ -1258,8 +1260,10 @@
         ? '当前为「仅本地」模式，已使用本机识别结果。'
         : '未配置云端密钥，已使用本机识别结果。', 'warn', 6000);
     }
+    const ocrForAllRecords = cloud && ocrList.length === inv.records.length;
     const pending = inv.records.map((r, i) => ({ r, i }))
-      .filter(({ r }) => cloud ? r.status !== '识别成功' : ['待识别', '识别失败', '号码已提取'].includes(r.status));
+      .filter(({ r }) => ocrForAllRecords
+        || (cloud ? r.status !== '识别成功' : ['待识别', '识别失败', '号码已提取'].includes(r.status)));
     if (!pending.length) { billToast('没有需要解析的文件', 'info'); return; }
     inv.running = true;
     inv.cancel = false;
@@ -1283,12 +1287,13 @@
       await new Promise(resolve => setTimeout(resolve, 0));
       const rec = await billBuildRecord(r.file, {
         useQr: true, useCache: true,
-        // OCR 列表按「本次待识别文件」顺序对应；records 下标会因排序/过滤变化，
-        // 用 i 取会错配，或让只覆盖部分文件的 OCR 结果全部落空。
-        ocrData: cloud ? ocrList[cursor] : null,
+        // OCR JSON 若覆盖全部文件，按当前记录下标取（含已缓存成功的记录也必须按原下标对应）；
+        // 若只给本次待识别文件，则按 pending 游标取。
+        ocrData: cloud ? (ocrForAllRecords ? ocrList[Number.isInteger(r._billOrder) ? r._billOrder : i] : ocrList[cursor]) : null,
         cloudConfig: useCloudApi ? billState.config : null,
       });
       inv.records[i] = rec;
+      if (Number.isInteger(r._billOrder)) rec._billOrder = r._billOrder;
       processed++;
       if (rec.status === '识别成功' || rec.status === '本地解析') success++;
       billRenderInvoiceTable();
@@ -1943,34 +1948,41 @@
   }
 
   // 金额解析：无法识别的值返回 NaN（而不是静默当 0），由调用方计入「无法解析」并在结果里提示
-  function billCompareNumber(value) {
-    if (value == null) return 0;
-    if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  function billCompareNumber(value, field) {
+    if (value == null) return NaN;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return NaN;
+      return field === 'rate' && Math.abs(value) > 1 ? value / 100 : value;
+    }
     let text = String(value).trim();
-    if (!text) return 0;
-    if (/^[-—–－一/／]+$/.test(text)) return 0; // 占位横线
-    text = text.replace(/[,\s\u3000¥￥$]/g, '');
+    if (!text) return NaN;
+    if (/^[-—–－一/／]+$/.test(text)) return NaN; // 占位横线按缺失处理，不能当成 0
+    const percent = /[%％]/.test(text);
+    text = text.replace(/[,\s\u3000¥￥$%％]/g, '');
     let negative = false;
-    const bracket = /^\((.*)\)$/.exec(text); // 会计格式负数：(1,234.56)
+    const bracket = /^[（(](.*?)[）)]$/.exec(text); // 会计格式负数：(1,234.56)
     if (bracket) { negative = true; text = bracket[1]; }
     if (/-$/.test(text)) { negative = true; text = text.slice(0, -1); } // 尾负号：1,234.56-
     if (/^-/.test(text)) { negative = true; text = text.slice(1); }
-    text = text.replace(/[^\d.]/g, ''); // 去掉「元」「%」等单位
+    text = text.replace(/[^\d.]/g, ''); // 去掉「元」等残留单位
     if (!text || text === '.') return NaN;
-    const num = Number(text);
+    let num = Number(text);
     if (!Number.isFinite(num)) return NaN;
+    if (percent) num /= 100;
+    else if (field === 'rate' && Math.abs(num) > 1) num /= 100;
     return negative ? -num : num;
   }
 
   function billCompareNormInvoice(value) {
     if (value == null) return '';
-    return String(value)
+    const text = String(value)
       // NFKC 把全角数字「２６３３」转半角；零宽空格/词连接符是 Excel 复制粘贴最常见的隐形脏字符
       .normalize('NFKC')
       .replace(/^'/, '')
       .replace(/^="(.*)"$/, '$1')
       .replace(/[\s\u3000\u200B-\u200D\u2060\uFEFF]/g, '')
       .replace(/\.0+$/, '');
+    return /^\d+$/.test(text) ? text.replace(/^0+(?=\d)/, '') : text;
   }
 
   // 号码在 Excel 里是数字时，raw:false 会给科学计数法或已截断的显示值；用 raw:true 的原始整数兜底。
@@ -1985,7 +1997,7 @@
       const rawText = billCompareNormInvoice(rawValue);
       return /^\d+$/.test(rawText) ? rawText : text;
     }
-    const groups = text.match(/\d{8,}/g) || [];
+    const groups = text.match(/\d{5,}/g) || [];
     if (groups.length === 1) return groups[0];
     if (groups.length > 1) return '';
     return text;
@@ -2069,7 +2081,7 @@
       let hits = 0;
       for (let i = start; i < end; i++) {
         const text = billCompareNormInvoice((rows[i] || [])[c]);
-        if (/^\d{8,}$/.test(text) && !/^0+$/.test(text)) hits += 1;
+        if (/^\d{5,}$/.test(text) && !/^0+$/.test(text)) hits += 1;
       }
       if (hits > bestHits) { bestHits = hits; best = c; }
     }
@@ -2221,7 +2233,7 @@
         const row = data.text[i] || [];
         const rawRow = data.raw[i] || [];
         for (const col of cols) {
-          if (/\d{8,}/.test(billCompareInvoiceNo(row[col], rawRow[col]))) { score += 1; break; }
+          if (/\d{5,}/.test(billCompareInvoiceNo(row[col], rawRow[col]))) { score += 1; break; }
         }
       }
       return score;
@@ -2270,7 +2282,11 @@
     };
     const readNum = (row, field) => {
       if (!has[field]) return null;
-      const value = billCompareNumber(row[cols[field]]);
+      const raw = row[cols[field]];
+      if (raw == null) return null;
+      const rawText = String(raw).trim();
+      if (!rawText || /^[-—–－一/／]+$/.test(rawText)) return null;
+      const value = billCompareNumber(raw, field);
       if (Number.isNaN(value)) { stats.badValues += 1; return null; }
       return value;
     };
@@ -2302,7 +2318,7 @@
         if (!lastNo) { stats.skippedRows += 1; continue; }
         no = lastNo; // 合并单元格：发票号码只出现在首行
         stats.inheritedRows += 1;
-      } else if (!/\d{8,}/.test(no) || /^0+$/.test(no)) {
+      } else if (!/\d{5,}/.test(no) || /^0+$/.test(no)) {
         stats.skippedRows += 1;
         continue;
       } else {
@@ -2312,7 +2328,7 @@
       if (!rec) {
         rec = {
           number: no, amount: 0, tax: 0, total: 0, discount: 0, quantity: 0, price: 0, rate: 0,
-          buyer: '', date: '', rows: 0, has: { ...has },
+          buyer: '', date: '', rows: 0, has: { ...has }, filled: {},
         };
         map.set(no, rec);
       }
@@ -2321,26 +2337,29 @@
       ['amount', 'tax', 'total', 'discount'].forEach(field => {
         if (deriveAmount && field === 'amount') return; // 金额由价税合计-税额派生，不单独累加
         const value = readNum(row, field);
-        if (value != null) rec[field] += value;
+        if (value != null) { rec[field] += value; rec.filled[field] = true; }
       });
       if (has.quantity) {
         const value = readNum(row, 'quantity');
-        if (value != null) rec.quantity += value;
+        if (value != null) { rec.quantity += value; rec.filled.quantity = true; }
       }
       // 单价/税率只取首行，且只在该发票恰好一行明细时参与比对
       if (has.price && rec.rows === 0) {
         const value = readNum(row, 'price');
-        if (value != null) rec.price = value;
+        if (value != null) { rec.price = value; rec.filled.price = true; }
       }
       if (has.rate && rec.rows === 0) {
         const value = readNum(row, 'rate');
-        if (value != null) rec.rate = value;
+        if (value != null) { rec.rate = value; rec.filled.rate = true; }
       }
       rec.rows += 1;
       stats.valid += 1;
     }
     if (deriveAmount) {
-      map.forEach(rec => { rec.amount = rec.total - rec.tax; });
+      map.forEach(rec => {
+        rec.amount = rec.total - rec.tax;
+        rec.filled.amount = !!(rec.filled.total && rec.filled.tax);
+      });
     }
     return { map, stats, cols, has, numberCols, deriveAmount };
   }
@@ -2361,7 +2380,7 @@
     if (key === 'number' || key === 'buyer' || key === 'date') return row[key] || '';
     const text = row[key];
     if (typeof text !== 'string' || !text || text === '—') return null;
-    const num = billCompareNumber(text);
+    const num = billCompareNumber(text, key);
     return Number.isFinite(num) ? num : null;
   }
 
@@ -2608,6 +2627,8 @@
           }
           for (const field of BILL_COMPARE_NUM_FIELDS) {
             if (!base.has[field.key] || !other.has[field.key]) continue;
+            // 该行从未读到值（空白/占位横线）时不与 0 比较，避免把缺失值误报成差异
+            if (!base.filled || !base.filled[field.key] || !other.filled || !other.filled[field.key]) continue;
             // 单价/税率只在这张发票恰好一行明细时才可比，多行明细的单价没有可比性
             if ((field.key === 'price' || field.key === 'rate') && (base.rows !== 1 || other.rows !== 1)) continue;
             const delta = base[field.key] - other[field.key];
@@ -2621,7 +2642,8 @@
           }
         }
         // 税务局行内自洽：金额 + 税额 = 价税合计（允许折扣已在金额中扣减）
-        if (base.has.total && base.has.amount && base.has.tax) {
+        if (base.has.total && base.has.amount && base.has.tax
+          && base.filled.total && base.filled.amount && base.filled.tax) {
           const expect = base.amount + base.tax;
           let consistent = Math.abs(base.total - expect) < BILL_COMPARE_TOL.total - BILL_COMPARE_EPS;
           if (!consistent && base.has.discount) {
@@ -2647,6 +2669,7 @@
         for (const [no, k3] of k3Agg.map) {
           const hbs = hbsAgg.map.get(no);
           if (!hbs) continue;
+          if (!k3.filled || !k3.filled.discount || !hbs.filled || !hbs.filled.discount) continue;
           const delta = k3.discount - hbs.discount;
           if (Math.abs(delta) + BILL_COMPARE_EPS >= BILL_COMPARE_TOL.discount) {
             diffs.push(billCompareDiff('K3/HBS', no, 'discount', fmt(k3.discount), fmt(hbs.discount), 'K3 与 HBS 不一致（差 ' + fmt(delta) + '）'));
@@ -2663,17 +2686,17 @@
         const hbs = hbsAgg ? hbsAgg.map.get(no) : null;
         const primary = tax || k3 || hbs;
         let discount = '—';
-        if (k3 && k3.has.discount) discount = fmt(k3.discount);
-        else if (hbs && hbs.has.discount) discount = fmt(hbs.discount);
+        if (k3 && k3.has.discount && k3.filled && k3.filled.discount) discount = fmt(k3.discount);
+        else if (hbs && hbs.has.discount && hbs.filled && hbs.filled.discount) discount = fmt(hbs.discount);
         row = {
           number: no,
           index: 0,
           problemCount: 0,
           buyer: primary ? primary.buyer : '',
           date: primary ? primary.date : '',
-          amount: primary && primary.has.amount ? fmt(primary.amount) : '—',
-          tax: primary && primary.has.tax ? fmt(primary.tax) : '—',
-          total: primary && primary.has.total ? fmt(primary.total) : '—',
+          amount: primary && primary.has.amount && (!primary.filled || primary.filled.amount) ? fmt(primary.amount) : '—',
+          tax: primary && primary.has.tax && (!primary.filled || primary.filled.tax) ? fmt(primary.tax) : '—',
+          total: primary && primary.has.total && (!primary.filled || primary.filled.total) ? fmt(primary.total) : '—',
           discount,
           notes: {},
           tips: [],
@@ -2711,8 +2734,8 @@
         bucket.push(d.side + ' ' + short + ' ' + d.other);
         if (d.note) row.tips.push(d.side + ' ' + short + '：' + d.note);
         if (row.flags[d.field]) {
-          const base = billCompareNumber(d.base);
-          const other = billCompareNumber(d.other);
+          const base = billCompareNumber(d.base, d.field === 'totalSelf' ? 'total' : d.field);
+          const other = billCompareNumber(d.other, d.field === 'totalSelf' ? 'total' : d.field);
           const dir = Number.isFinite(other) && Number.isFinite(base)
             ? (other > base ? 1 : other < base ? -1 : 0)
             : 0;

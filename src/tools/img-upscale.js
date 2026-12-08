@@ -29,7 +29,7 @@
           if (sharpen > 0) sharpenCanvas(up, sharpen);
           const source = format === 'jpeg' ? flattenCanvasOnWhite(up) : up;
           const blob = await canvasToImageBlob(source, format, 0.92);
-          const tag = Number.isInteger(scale) ? String(scale) : String(scale).replace('.', 'x');
+          const tag = Number.isInteger(scale) ? String(scale) : String(scale).replace('.', '_');
           out.push({
             name: `${baseName(ctx.files[i].name)}_放大${tag}倍.${imageOutputExt(format)}`,
             blob,

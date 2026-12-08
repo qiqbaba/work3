@@ -20,16 +20,25 @@
               if (fn !== pdfjsLib.OPS.paintImageXObject &&
                   fn !== pdfjsLib.OPS.paintInlineImageXObject &&
                   fn !== pdfjsLib.OPS.paintImageMaskXObject) continue;
-              const objId = opList.argsArray[i] && opList.argsArray[i][0];
-              if (objId == null || seen.has(objId)) continue;
-              seen.add(objId);
+              const arg = opList.argsArray[i] && opList.argsArray[i][0];
+              const inlineImage = fn === pdfjsLib.OPS.paintInlineImageXObject ||
+                fn === pdfjsLib.OPS.paintImageMaskXObject;
               let imgData = null;
-              try {
-                imgData = page.objs.get(objId);
-                // pdf.js 对尚未解析的对象返回 null 而不抛异常，必须走回调等待，
-                // 原来的 catch 分支永远进不去，这类图片会被静默跳过。
-                if (!imgData) imgData = await new Promise(resolve => page.objs.get(objId, resolve));
-              } catch (e) { /* skip broken image */ }
+              if (inlineImage) {
+                // 内联图片的参数本身就是 { data, width, height }，不是 page.objs 的对象 ID；
+                // 不能调用 page.objs.get(对象)，否则回调永远不会触发，工具会卡住。
+                imgData = arg;
+              } else {
+                const objId = arg;
+                if (objId == null || seen.has(objId)) continue;
+                seen.add(objId);
+                try {
+                  imgData = page.objs.get(objId);
+                  // pdf.js 对尚未解析的对象返回 null 而不抛异常，必须走回调等待，
+                  // 原来的 catch 分支永远进不去，这类图片会被静默跳过。
+                  if (!imgData) imgData = await new Promise(resolve => page.objs.get(objId, resolve));
+                } catch (e) { /* skip broken image */ }
+              }
               if (!imgData) continue;
               let canvas = null;
               try {

@@ -64,9 +64,15 @@
     return Number.isFinite(n) ? n : 0;
   }
   function billCleanAmount(v) {
-    const text = billText(v);
+    let text = billText(v);
     if (!text) return 0;
-    const negative = text.includes('-') || text.includes('负');
+    let negative = text.includes('-') || text.includes('负');
+    // 会计格式常用括号表示负数，例如 (1,234.56) / （1,234.56）
+    const bracket = /^[（(]\s*(.*?)\s*[）)]$/.exec(text);
+    if (bracket) {
+      negative = true;
+      text = bracket[1];
+    }
     const cleaned = text.replace(/[^\d.]/g, '');
     if (!cleaned) return 0;
     const n = parseFloat(cleaned);
@@ -74,6 +80,13 @@
   }
   function billCnAmountToFloat(v) {
     let text = billText(v);
+    if (!text) return 0;
+    // 银行回单 / OCR 常在金额前带「人民币 / RMB / ￥」等前缀，先去掉再解析
+    text = text
+      .replace(/[￥¥$]/g, '')
+      .replace(/人民币|RMB/gi, '')
+      .replace(/[（(]\s*大写\s*[）)]/g, '')
+      .replace(/\s+/g, '');
     if (!text) return 0;
     const negative = text.includes('负') || text.startsWith('-');
     text = text.replace(/负数|负|整|正/g, '');
@@ -590,7 +603,7 @@
     const doc = await pdfjsLib.getDocument({ data }).promise;
     try {
       out.page_count = doc.numPages;
-      const pages = Math.min(2, doc.numPages);
+      const pages = (opts && opts.allPages) ? doc.numPages : Math.min(2, doc.numPages);
       for (let i = 1; i <= pages; i++) {
         const page = await doc.getPage(i);
         const tc = await page.getTextContent();
@@ -608,15 +621,16 @@
     return out;
   }
   async function billDecodeQrFromImage(file) {
-    const bitmap = await createImageBitmap(file);
+    let cv = await imageFileToCanvas(file);
+    let target = cv;
     try {
-      const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
-      const cv = document.createElement('canvas');
-      cv.width = Math.max(1, Math.floor(bitmap.width * scale));
-      cv.height = Math.max(1, Math.floor(bitmap.height * scale));
-      cv.getContext('2d').drawImage(bitmap, 0, 0, cv.width, cv.height);
-      return await billDecodeQrFromCanvas(cv);
-    } finally { bitmap.close(); }
+      const scale = Math.min(1, 2400 / Math.max(cv.width, cv.height));
+      if (scale < 1) target = resizedCanvas(cv, cv.width * scale, cv.height * scale);
+      return await billDecodeQrFromCanvas(target);
+    } finally {
+      cv.width = cv.height = 0;
+      if (target !== cv) target.width = target.height = 0;
+    }
   }
   function billExt(name) {
     const m = String(name || '').toLowerCase().match(/(\.[^.]+)$/);
@@ -626,11 +640,14 @@
     return ['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp', '.tif', '.tiff'].includes(billExt(name));
   }
   /** 统一分析 PDF / 图片 / OFD：文本层、二维码文本与页数。 */
-  async function billAnalyzeFile(file, useQr) {
+  async function billAnalyzeFile(file, useQr, analyzeOptions) {
     const out = { text: '', qrText: '', page_count: 0, error: '' };
     try {
       if (billExt(file.name) === '.pdf') {
-        const a = await billAnalyzePdf(file, { useQr: useQr !== false });
+        const a = await billAnalyzePdf(file, {
+          useQr: useQr !== false,
+          allPages: !!(analyzeOptions && analyzeOptions.allPages),
+        });
         out.text = a.text; out.qrText = a.qrText; out.page_count = a.page_count;
       } else if (billIsImage(file.name) && useQr !== false) {
         out.qrText = await billDecodeQrFromImage(file);
@@ -881,14 +898,24 @@
         items.push([billText(info.Name), processAmount(info.Name, info.Value)]);
       }
     }
-    if (!items.length) {
+    const metaKeys = new Set(['Rect', 'Type', 'Code', 'Polygon', 'RequestId', 'RequestID', 'TotalPDFCount', 'Page', 'Angle']);
+    const resultItems = items.filter(([name, value]) => billText(name) && billText(value) !== '');
+    if (!resultItems.length) {
       for (const [key, val] of Object.entries(data)) {
         if (val == null || typeof val === 'object') continue;
-        if (['Rect', 'Type', 'Code', 'Polygon'].includes(key)) continue;
-        items.push([key, processAmount(key, val)]);
+        if (metaKeys.has(key)) continue;
+        const name = billText(key);
+        const value = processAmount(key, val);
+        if (!name || billText(value) === '') continue;
+        if (!resultItems.some(([k]) => k === name)) resultItems.push([name, value]);
       }
     }
-    return { ok: true, items, amount: Math.round((hasNum ? numAmount : (hasCn ? cnAmount : 0)) * 100) / 100, error: '' };
+    const amount = Math.round((hasNum ? numAmount : (hasCn ? cnAmount : 0)) * 100) / 100;
+    const hasMeaningfulField = resultItems.some(([name]) => !['文件名', '文件号码'].includes(name));
+    if (!resultItems.length || (!hasMeaningfulField && !amount)) {
+      return { ok: false, items: [], amount: 0, error: '未识别到票据信息' };
+    }
+    return { ok: true, items: resultItems, amount, error: '' };
   }
   function billLocalBillOcr(analysis, file) {
     const infos = [];
@@ -906,8 +933,7 @@
     const money = Array.from(String(analysis.text || '').matchAll(/[¥￥]\s*(-?[\d,]+\.\d{2})/g), m => m[1]);
     if (money.length) push('金额（小写）', money[money.length - 1]);
     const num = billExtractFilenameNumber(file.name);
-    if (num) push('文件号码', num);
-    if (!infos.length) push('文件名', file.name);
+    if (num && infos.length) push('文件号码', num);
     return { BankSlipInfos: infos };
   }
   function billParseSingleInvoice(payload, key, typeDescription, page) {
@@ -990,20 +1016,50 @@
       rec.error = rec.error || '未识别到发票信息';
       return rec;
     }
-    invoices.sort((a, b) => (a.page || 0) - (b.page || 0));
-    const primary = invoices[0];
-    rec.invoices = invoices;
-    rec.invoice_type = primary.type;
-    rec.invoice_code = primary.code;
-    rec.invoice_number = primary.number;
-    rec.invoice_date = primary.date;
-    rec.total_cn = primary.total_cn;
-    rec.buyer = primary.buyer;
-    rec.seller = primary.seller;
-    rec.items = primary.items.slice();
-    rec.amount = Math.round(invoices.reduce((s, i) => s + billSafeFloat(i.amount), 0) * 100) / 100;
-    rec.tax_amount = Math.round(invoices.reduce((s, i) => s + billSafeFloat(i.tax), 0) * 100) / 100;
-    rec.page_count = parseInt(data.TotalPDFCount, 10) || Math.max(1, ...invoices.map(i => parseInt(i.page, 10) || 1));
+    const usableInvoices = invoices.filter(inv => {
+      const hasItem = (inv.items || []).some(pair => Array.isArray(pair) && billText(pair[0]) && billText(pair[1]) !== '');
+      return billText(inv.number) || billText(inv.code) || billSafeFloat(inv.amount) !== 0 || hasItem;
+    });
+    if (!usableInvoices.length) {
+      rec.status = '识别失败';
+      rec.error = rec.error || '未识别到发票信息';
+      return rec;
+    }
+    usableInvoices.sort((a, b) => (a.page || 0) - (b.page || 0));
+    const primary = usableInvoices[0];
+    const totalAmount = Math.round(usableInvoices.reduce((s, i) => s + billSafeFloat(i.amount), 0) * 100) / 100;
+    const totalTax = Math.round(usableInvoices.reduce((s, i) => s + billSafeFloat(i.tax), 0) * 100) / 100;
+    const assignText = (key, value) => {
+      const text = billText(value);
+      if (text) rec[key] = text;
+    };
+    rec.invoices = usableInvoices;
+    assignText('invoice_type', primary.type);
+    assignText('invoice_code', primary.code);
+    assignText('invoice_number', primary.number);
+    assignText('invoice_date', primary.date);
+    assignText('total_cn', primary.total_cn);
+    assignText('buyer', primary.buyer);
+    assignText('seller', primary.seller);
+    const existingItems = Array.isArray(rec.items) ? rec.items.slice() : [];
+    for (const pair of primary.items || []) {
+      if (Array.isArray(pair) && billText(pair[0]) && !existingItems.some(x => Array.isArray(x) && x[0] === pair[0])) {
+        existingItems.push(pair);
+      }
+    }
+    rec.items = existingItems;
+    if (totalAmount !== 0) {
+      rec.amount = totalAmount;
+      // OCR 发票金额按价税合计口径返回；若之前是旧票二维码的不含税金额，必须切换口径
+      rec.amount_is_total = true;
+    } else if (!rec.amount) {
+      rec.amount = totalAmount;
+    }
+    if (totalTax !== 0 || !rec.tax_amount) rec.tax_amount = totalTax;
+    const fallbackPages = Math.max(1, ...usableInvoices.map(i => parseInt(i.page, 10) || 1));
+    const totalPdfCount = parseInt(data.TotalPDFCount, 10);
+    if (totalPdfCount > 0) rec.page_count = totalPdfCount;
+    else if (!rec.page_count) rec.page_count = fallbackPages;
     rec.status = '识别成功';
     rec.error = '';
     return rec;
@@ -1315,34 +1371,48 @@
   function billTextBlob(text) {
     return new Blob(['\uFEFF' + String(text || ''),], { type: 'text/plain;charset=utf-8' });
   }
+  /** 按金额口径拆分导出值：旧票二维码金额是不含税金额，不能直接写进价税合计列。 */
+  function billExportAmountFields(amount, tax, isTotal) {
+    const num = v => (v == null || v === '' ? null : billCleanAmount(v));
+    const a = num(amount);
+    const t = num(tax);
+    if (isTotal === false) {
+      return { total: (a != null && t) ? Math.round((a + t) * 100) / 100 : '', pretax: a == null ? '' : a };
+    }
+    return { total: a == null ? '' : a, pretax: (a != null && t) ? Math.round((a - t) * 100) / 100 : '' };
+  }
   async function billRecordsToXlsx(records) {
-    const detailColumns = ['文件序号', '源文件', '发票类型', '发票代码', '发票号码', '开票日期', '价税合计', '税额', '价税合计（大写）', '购买方', '销售方', '页码', '识别状态', '错误信息'];
-    const fileColumns = ['序号', '文件名', '识别状态', '发票类型', '发票号码', '开票日期', '价税合计', '税额', '发票张数', '错误信息'];
+    const detailColumns = ['文件序号', '源文件', '发票类型', '发票代码', '发票号码', '开票日期', '价税合计', '金额（不含税）', '税额', '价税合计（大写）', '购买方', '销售方', '页码', '识别状态', '错误信息'];
+    const fileColumns = ['序号', '文件名', '识别状态', '发票类型', '发票号码', '开票日期', '价税合计', '金额（不含税）', '税额', '发票张数', '错误信息'];
     const detailRows = [], fileRows = [];
     records.forEach((rec, i) => {
       const idx = i + 1;
+      const fileAmounts = billIsUsable(rec)
+        ? billExportAmountFields(rec.amount, rec.tax_amount, rec.amount_is_total)
+        : { total: '', pretax: '' };
       fileRows.push([
         idx, rec.file_name, rec.status, rec.invoice_type || '', rec.invoice_number,
-        rec.invoice_date, billIsUsable(rec) && rec.amount ? rec.amount.toFixed(2) : '',
-        billIsSuccess(rec) && rec.tax_amount ? rec.tax_amount.toFixed(2) : '',
+        rec.invoice_date, fileAmounts.total, fileAmounts.pretax,
+        billIsSuccess(rec) && rec.tax_amount ? billSafeFloat(rec.tax_amount).toFixed(2) : '',
         (rec.invoices || []).length, rec.error,
       ]);
       if (billIsSuccess(rec) && (rec.invoices || []).length) {
         for (const inv of rec.invoices) {
+          const amounts = billExportAmountFields(inv.amount, inv.tax, true);
           detailRows.push([
             idx, rec.file_name, inv.type || '', inv.code || '', inv.number || '', inv.date || '',
-            billSafeFloat(inv.amount), billSafeFloat(inv.tax), inv.total_cn || '', inv.buyer || '',
+            amounts.total, amounts.pretax, billSafeFloat(inv.tax), inv.total_cn || '', inv.buyer || '',
             inv.seller || '', inv.page || '', rec.status, '',
           ]);
         }
       } else if (rec.invoice_number || rec.amount || rec.invoice_date) {
         detailRows.push([
           idx, rec.file_name, rec.invoice_type || '', rec.invoice_code || '', rec.invoice_number || '',
-          rec.invoice_date || '', rec.amount || 0, rec.tax_amount || 0, rec.total_cn || '',
-          rec.buyer || '', rec.seller || '', rec.page_count || '', rec.status, rec.error || '',
+          rec.invoice_date || '', fileAmounts.total, fileAmounts.pretax, rec.tax_amount == null ? '' : rec.tax_amount,
+          rec.total_cn || '', rec.buyer || '', rec.seller || '', rec.page_count || '', rec.status, rec.error || '',
         ]);
       } else {
-        detailRows.push([idx, rec.file_name, '', '', '', '', '', '', '', '', '', '', rec.status, rec.error]);
+        detailRows.push([idx, rec.file_name, '', '', '', '', '', '', '', '', '', '', '', rec.status, rec.error]);
       }
     });
     return buildXlsxBlob([
@@ -1396,17 +1466,14 @@
           pages.forEach(p => out.addPage(p));
           merged.push(rec.file_name);
         } else if (billIsImage(rec.file_name)) {
-          const bitmap = await createImageBitmap(rec.file);
-          const cv = document.createElement('canvas');
-          cv.width = bitmap.width; cv.height = bitmap.height;
-          cv.getContext('2d').drawImage(bitmap, 0, 0);
-          bitmap.close();
+          const cv = await imageFileToCanvas(rec.file);
           const png = await canvasToBlob(cv, 'image/png');
           const img = await out.embedPng(await png.arrayBuffer());
           const scale = Math.min(555 / cv.width, 802 / cv.height);
           const w = cv.width * scale, h = cv.height * scale;
           const page = out.addPage([595.28, 841.89]);
           page.drawImage(img, { x: (595.28 - w) / 2, y: (841.89 - h) / 2, width: w, height: h });
+          cv.width = cv.height = 0;
           merged.push(rec.file_name);
         } else {
           skipped.push([rec.file_name, ext === '.ofd' ? 'OFD 格式暂不支持合成 PDF' : '不支持的文件格式']);
@@ -1474,9 +1541,10 @@
         }
         return found;
       };
-      // 先严格匹配 20 位数电票号码，避免账号 / 税号混入；没有时再放宽位数
+      // 先严格匹配 20 位数电票号码，避免账号 / 税号混入；没有时放宽到 7-24 位，
+      // 兼容 8 位旧版发票号码以及 Excel 数值化后丢失前导 0 的 7 位号码。
       const found = collect(/(?<!\d)(\d{20})(?!\d)/g);
-      const loose = found.length ? found : collect(/(?<!\d)(\d{18,24})(?!\d)/g);
+      const loose = found.length ? found : collect(/(?<!\d)(\d{7,24})(?!\d)/g);
       if (!loose.length) throw new Error('未在该 .xls 文件中找到发票号码（可另存为 .xlsx 后重试）');
       return [{ name: '序时簿（二进制提取）', grid: [['发票号码']].concat(loose.map(v => [v])) }];
     }

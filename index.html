@@ -315,7 +315,7 @@
                 <div class="bill-dropzone-icon"><svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></div>
                 <div class="bill-dropzone-title">点击选择票据文件</div>
                 <div class="bill-dropzone-hint">支持 PDF、OFD、图片，可多选</div>
-                <input type="file" id="bill-bank-file-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.tif,.tiff" hidden>
+                <input type="file" id="bill-bank-file-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.gif,.webp,.tif,.tiff" hidden>
               </div>
               <div class="bill-file-chips" id="bill-bank-file-list"></div>
             </div>
@@ -367,7 +367,7 @@
                   <div class="bill-dropzone-icon"><svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></div>
                   <div class="bill-dropzone-title">点击选择票据文件</div>
                   <div class="bill-dropzone-hint">支持 PDF、OFD、图片，可多选</div>
-                  <input type="file" id="bill-acceptance-file-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.tif,.tiff" hidden>
+                  <input type="file" id="bill-acceptance-file-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.gif,.webp,.tif,.tiff" hidden>
                 </div>
                 <div class="bill-file-chips" id="bill-acceptance-file-list"></div>
               </div>
@@ -478,7 +478,7 @@
               <label class="bill-checkbox"><input id="bill-invoice-include-sub" type="checkbox"> 包含子文件夹</label>
               <button id="bill-invoice-rescan" class="bill-btn bill-btn-ghost" type="button" disabled>按当前选项重扫</button>
               <input type="file" id="bill-invoice-folder-input" webkitdirectory directory multiple hidden>
-              <input type="file" id="bill-invoice-files-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.tif,.tiff" hidden>
+              <input type="file" id="bill-invoice-files-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.gif,.webp,.tif,.tiff" hidden>
             </div>
             <div class="bill-row bill-action-row">
               <div class="bill-action-group">
@@ -490,6 +490,7 @@
             <div class="bill-action-status-block">
               <span class="bill-status-text" id="bill-invoice-status" role="status" aria-live="polite">请选择发票文件夹</span>
               <div class="bill-progress bill-status-progress" id="bill-invoice-progress"><div id="bill-invoice-progress-fill"></div></div>
+              <p class="bill-ocr-source" id="bill-invoice-ocr-source">本机识别</p>
             </div>
           </div>
 
@@ -595,7 +596,7 @@
             <div class="bill-compare-uploads">
               <label class="bill-compare-upload" data-compare-kind="tax">
                 <span class="bill-compare-kind">税务局 Excel <span class="bill-required" aria-label="必填">*</span></span>
-                <input type="file" id="bill-compare-tax" accept=".xlsx,.xlsm,.xls" hidden>
+                <input type="file" id="bill-compare-tax" accept=".xlsx,.xlsm,.xls,.csv" hidden>
                 <span class="bill-compare-controls">
                   <span class="bill-compare-pick" id="bill-compare-tax-pick">选择文件</span>
                   <span class="bill-compare-file" id="bill-compare-tax-file" hidden>
@@ -606,7 +607,7 @@
               </label>
               <label class="bill-compare-upload" data-compare-kind="k3">
                 <span class="bill-compare-kind">K3 Excel <span class="bill-required" aria-label="必填">*</span></span>
-                <input type="file" id="bill-compare-k3" accept=".xlsx,.xlsm,.xls" hidden>
+                <input type="file" id="bill-compare-k3" accept=".xlsx,.xlsm,.xls,.csv" hidden>
                 <span class="bill-compare-controls">
                   <span class="bill-compare-pick" id="bill-compare-k3-pick">选择文件</span>
                   <span class="bill-compare-file" id="bill-compare-k3-file" hidden>
@@ -617,7 +618,7 @@
               </label>
               <label class="bill-compare-upload" data-compare-kind="hbs">
                 <span class="bill-compare-kind">HBS Excel</span>
-                <input type="file" id="bill-compare-hbs" accept=".xlsx,.xlsm,.xls" hidden>
+                <input type="file" id="bill-compare-hbs" accept=".xlsx,.xlsm,.xls,.csv" hidden>
                 <span class="bill-compare-controls">
                   <span class="bill-compare-pick" id="bill-compare-hbs-pick">选择文件</span>
                   <span class="bill-compare-file" id="bill-compare-hbs-file" hidden>

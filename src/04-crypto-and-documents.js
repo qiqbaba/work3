@@ -616,7 +616,23 @@
     return paras;
   }
   async function parseXlsxFile(file) {
-    const zip = await JSZip.loadAsync(await file.arrayBuffer());
+    const buffer = await file.arrayBuffer();
+    // 优先使用 SheetJS 的显示值：日期 / 货币 / 百分比等单元格格式会被解析为
+    // 用户在 Excel 中看到的内容，而不是底层的 46037 这类序列号。
+    if (typeof XLSX !== 'undefined') {
+      try {
+        const book = XLSX.read(buffer, { type: 'array' });
+        if (book && Array.isArray(book.SheetNames)) {
+          return book.SheetNames.map(name => ({
+            name: name || 'Sheet',
+            grid: XLSX.utils.sheet_to_json(book.Sheets[name], {
+              header: 1, raw: false, defval: '', blankrows: false, dateNF: 'yyyy-mm-dd',
+            }),
+          }));
+        }
+      } catch (e) { /* 回退到内置解析器 */ }
+    }
+    const zip = await JSZip.loadAsync(buffer);
     const shared = [];
     const ssEntry = zip.file('xl/sharedStrings.xml');
     if (ssEntry) {
@@ -860,8 +876,9 @@
       part = part.trim();
       if (!part) continue;
       if (part.includes('-')) {
-        const [a, b] = part.split('-');
-        const from = parseInt(a, 10), to = parseInt(b, 10);
+        const range = part.match(/^(\d+)\s*-\s*(\d+)$/);
+        if (!range) throw new Error(`页面序号无效：${part}`);
+        const from = parseInt(range[1], 10), to = parseInt(range[2], 10);
         if (!Number.isFinite(from) || !Number.isFinite(to)) throw new Error(`页面序号无效：${part}`);
         const step = from <= to ? 1 : -1;
         for (let i = from; step > 0 ? i <= to : i >= to; i += step) {
@@ -869,7 +886,9 @@
           out.push(i);
         }
       } else {
-        const n = parseInt(part, 10);
+        const single = part.match(/^(\d+)$/);
+        if (!single) throw new Error(`页面序号无效：${part}`);
+        const n = parseInt(single[1], 10);
         if (!Number.isFinite(n) || n < 1 || n > maxPages) throw new Error(`页码 ${part} 超出范围（共 ${maxPages} 页）`);
         out.push(n);
       }

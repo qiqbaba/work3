@@ -365,15 +365,28 @@
     const data = canvas.getContext('2d').getImageData(0, 0, w, h).data;
     const ref = [0, 0, 0];
     const corners = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]];
-    for (const [cx, cy] of corners) {
+    const cornerAlphas = corners.map(([cx, cy]) => data[((cy * w + cx) * 4) + 3]);
+    // 四角全透明时，透明区域本身就是背景，不能再只按 RGB 比较（透明黑会误判黑色正文）
+    const transparentBg = cornerAlphas.every(a => a === 0);
+    let refCount = 0;
+    corners.forEach(([cx, cy], index) => {
+      if (transparentBg || cornerAlphas[index] === 0) return;
       const i = (cy * w + cx) * 4;
-      ref[0] += data[i] / 4;
-      ref[1] += data[i + 1] / 4;
-      ref[2] += data[i + 2] / 4;
+      ref[0] += data[i];
+      ref[1] += data[i + 1];
+      ref[2] += data[i + 2];
+      refCount++;
+    });
+    if (refCount) {
+      ref[0] /= refCount;
+      ref[1] /= refCount;
+      ref[2] /= refCount;
     }
     const limit = Math.max(0, Math.min(100, parseFloat(tolerance) || 0)) * 4.42;
     const limitSq = limit * limit;
     const match = (i) => {
+      if (data[i + 3] === 0) return true;
+      if (transparentBg) return false;
       const dr = data[i] - ref[0], dg = data[i + 1] - ref[1], db = data[i + 2] - ref[2];
       return dr * dr + dg * dg + db * db <= limitSq;
     };
@@ -438,22 +451,34 @@
     const img = ctx.getImageData(0, 0, w, h);
     const px = img.data;
     let target;
+    let transparentBg = false;
+    const probes = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]];
     if (cfg.mode === 'color') {
       target = hexToRgbTriplet(cfg.color);
     } else {
+      transparentBg = probes.every(([x, y]) => px[((y * w + x) * 4) + 3] === 0);
       target = [0, 0, 0];
-      const probes = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]];
+      let refCount = 0;
       for (const [x, y] of probes) {
         const i = (y * w + x) * 4;
-        target[0] += px[i] / 4;
-        target[1] += px[i + 1] / 4;
-        target[2] += px[i + 2] / 4;
+        if (transparentBg || px[i + 3] === 0) continue;
+        target[0] += px[i];
+        target[1] += px[i + 1];
+        target[2] += px[i + 2];
+        refCount++;
+      }
+      if (refCount) {
+        target[0] /= refCount;
+        target[1] /= refCount;
+        target[2] /= refCount;
       }
     }
     const limit = Math.max(0, Math.min(100, parseFloat(cfg.tolerance) || 0)) * 4.42;
     const limitSq = limit * limit;
     const match = (p) => {
       const i = p * 4;
+      if (px[i + 3] === 0) return true;
+      if (transparentBg) return false;
       const dr = px[i] - target[0], dg = px[i + 1] - target[1], db = px[i + 2] - target[2];
       return dr * dr + dg * dg + db * db <= limitSq;
     };

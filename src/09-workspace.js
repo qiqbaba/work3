@@ -45,6 +45,10 @@
       guardBusyAction();
       return false;
     }
+    if (!(options && options.fromRoute) && typeof billAnyBusy === 'function' && billAnyBusy()) {
+      showToast('票据任务处理中，请先停止或等待完成。', 'warn');
+      return false;
+    }
     // 从票据面板返回时关闭工作台视图和可能打开的弹窗。
     if (document.body.classList.contains('bill-app-active')) {
       window.dispatchEvent(new CustomEvent('billapp:close'));

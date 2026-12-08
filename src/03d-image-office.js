@@ -42,6 +42,12 @@
     if (fourCC === 'RIFF' && String.fromCharCode(b[8], b[9], b[10], b[11]) === 'WEBP') return 'image/webp';
     if (fourCC === 'II*\u0000' || fourCC === 'MM\u0000*') return 'image/tiff';
     if (b[0] === 0x00 && b[1] === 0x00 && (b[2] === 1 || b[2] === 2) && b[3] === 0x00) return 'image/x-icon';
+    if (b.length >= 12 && String.fromCharCode(b[4], b[5], b[6], b[7]) === 'ftyp') {
+      const brand = String.fromCharCode(b[8], b[9], b[10], b[11]).toLowerCase();
+      if (brand === 'avif' || brand === 'avis') return 'image/avif';
+    }
+    const head = new TextDecoder('utf-8').decode(b.subarray(0, Math.min(b.length, 1024))).trim();
+    if (/^(?:<\?xml[\s\S]*?\?>\s*)?<svg[\s>]/i.test(head)) return 'image/svg+xml';
     return '';
   }
 
@@ -49,6 +55,7 @@
     return {
       'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/bmp': 'bmp',
       'image/webp': 'webp', 'image/tiff': 'tiff', 'image/x-icon': 'ico',
+      'image/avif': 'avif', 'image/svg+xml': 'svg',
     }[mime] || 'png';
   }
 

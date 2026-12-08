@@ -31,7 +31,7 @@
           }
           const bytes = base64ToBytes(text);
           const mime = detectImageMime(bytes);
-          if (!mime) throw new Error('解码后的数据不是可识别的图片（支持 PNG / JPG / GIF / WebP / BMP / TIFF / ICO）');
+          if (!mime) throw new Error('解码后的数据不是可识别的图片（支持 PNG / JPG / GIF / WebP / BMP / TIFF / ICO / SVG / AVIF）');
           return [{
             name: `Base64解码图片.${imageMimeToExt(mime)}`,
             blob: bytesToBlob(bytes, mime),
