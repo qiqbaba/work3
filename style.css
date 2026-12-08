@@ -3396,6 +3396,11 @@ body.bill-app-active .main-content > .container { max-width: none; padding: 0; }
 .bill-compare-flag.is-up { color: var(--warning); }
 .bill-compare-flag.is-down { color: var(--danger); }
 .bill-compare-flag.is-self { color: var(--danger); }
+.bill-compare-wrong { color: var(--danger); text-decoration: line-through; text-decoration-thickness: 1px; }
+.bill-compare-arrow { margin: 0 4px; color: var(--text-muted); }
+.bill-compare-correct { color: var(--success); font-weight: 600; font-variant-numeric: tabular-nums; }
+.bill-compare-flag.is-wrong { padding: 0 2px; border-radius: 3px; background: var(--danger-soft); color: var(--danger); }
+.bill-compare-flag.is-correct { padding: 0 2px; border-radius: 3px; background: var(--success-soft); color: var(--success); }
 
 .bill-table-toolbar {
   display: flex;
