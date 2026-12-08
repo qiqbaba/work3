@@ -377,16 +377,73 @@ code {
   transition: color var(--transition-normal), background var(--transition-normal);
 }
 
-.btn-theme:hover {
+.btn-theme:hover,
+.btn-theme[aria-expanded="true"] {
   color: var(--text-primary);
   background: var(--bg-subtle);
 }
 
-/* 图标随当前主题切换：浅色显示月亮（点击进入深色），深色显示太阳 */
+/* 图标随当前主题切换：浅色显示月亮，深色显示太阳；点击图标展开主题菜单 */
 .btn-theme .icon-moon { display: block; }
 .btn-theme .icon-sun { display: none; }
 [data-theme="dark"] .btn-theme .icon-moon { display: none; }
 [data-theme="dark"] .btn-theme .icon-sun { display: block; }
+
+.theme-menu {
+  position: relative;
+  display: flex;
+}
+
+.theme-menu-list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 200;
+  min-width: 156px;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.theme-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--transition-normal), background var(--transition-normal);
+}
+
+.theme-menu-item:hover {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+}
+
+.theme-menu-item.selected {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.theme-menu-check {
+  width: 15px;
+  height: 15px;
+  visibility: hidden;
+}
+
+.theme-menu-item.selected .theme-menu-check {
+  visibility: visible;
+}
 
 /* ============ Main Content ============ */
 .main-content {
@@ -2835,8 +2892,6 @@ body.bill-app-active .main-content > .container {
 .bill-topbar h1 { margin: 0; font-size: var(--fs-lg); font-weight: 650; letter-spacing: -0.02em; }
 .bill-topbar p { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--fs-sm); }
 .bill-topbar-actions { display: flex; gap: 8px; flex-shrink: 0; }
-/* 主题切换已由工具箱顶栏统一提供，面板顶部不再重复一个入口 */
-.bill-theme-toggle { display: none; }
 /* 正文铺满右侧区域，只保留少量内边距防止内容贴边 */
 .bill-content {
   flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
@@ -3088,6 +3143,26 @@ body.bill-app-active .main-content > .container {
 .bill-cache-badge { margin-left: 5px; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--bg-subtle); font-size: var(--fs-xs); color: var(--text-muted); }
 .bill-settings-panel { max-width: 720px; }
 .bill-settings-panel h2 { font-size: var(--fs-lg); margin: 0 0 6px; }
+
+/* 宽屏下设置面板铺满正文，并把独立设置项排成两列，避免单列内容只占半屏 */
+@media (min-width: 1200px) {
+  .bill-settings-panel {
+    max-width: none;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 28px;
+    align-items: start;
+  }
+  .bill-settings-panel .bill-panel-heading,
+  .bill-settings-panel .bill-cloud-settings,
+  .bill-settings-panel > .bill-settings-section:last-child {
+    grid-column: 1 / -1;
+  }
+  .bill-settings-panel > .bill-settings-section:nth-of-type(2) {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
 .bill-muted { font-size: var(--fs-xs); color: var(--text-secondary); margin: 0 0 18px; line-height: 1.7; }
 .bill-form-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; font-size: var(--fs-xs); color: var(--text-secondary); }
 .bill-input-with-btn { display: flex; gap: 8px; }
@@ -3153,11 +3228,6 @@ body.bill-app-active .main-content > .container {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-.bill-theme-toggle {
-  width: 36px;
-  height: 36px;
 }
 
 .bill-panel-heading {
@@ -3674,9 +3744,7 @@ body.bill-app-active .main-content > .container {
   margin-top: 10px;
 }
 
-.bill-theme-setting {
-  max-width: 280px;
-}
+
 
 .bill-cloud-settings summary {
   cursor: pointer;
@@ -3876,10 +3944,6 @@ body.bill-app-active .main-content > .container {
   .bill-topbar .bill-btn,
   .bill-btn-sm {
     min-height: 40px;
-  }
-  .bill-theme-toggle {
-    width: 40px;
-    height: 40px;
   }
   .bill-content {
     padding: 12px 12px 24px;
@@ -14348,20 +14412,36 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         </button>
       </div>
       <div class="header-actions">
-        <button id="themeToggleBtn" class="btn-theme" type="button" title="切换到深色模式" aria-label="切换到深色模式">
-          <svg class="icon icon-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-          <svg class="icon icon-sun" viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="5"></circle>
-            <line x1="12" y1="1" x2="12" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="23"></line>
-            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-            <line x1="1" y1="12" x2="3" y2="12"></line>
-            <line x1="21" y1="12" x2="23" y2="12"></line>
-            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-          </svg>
-        </button>
+        <div class="theme-menu">
+          <button id="themeToggleBtn" class="btn-theme" type="button" title="主题设置" aria-label="主题设置" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
+            <svg class="icon icon-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+            <svg class="icon icon-sun" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="5"></circle>
+              <line x1="12" y1="1" x2="12" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="23"></line>
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+              <line x1="1" y1="12" x2="3" y2="12"></line>
+              <line x1="21" y1="12" x2="23" y2="12"></line>
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+          </button>
+          <div class="theme-menu-list" id="themeMenu" role="menu" aria-label="主题模式" hidden>
+            <button type="button" class="theme-menu-item" role="menuitemradio" data-theme-mode="auto" aria-checked="false">
+              <span>跟随系统</span>
+              <svg class="icon theme-menu-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
+            <button type="button" class="theme-menu-item" role="menuitemradio" data-theme-mode="light" aria-checked="false">
+              <span>始终浅色</span>
+              <svg class="icon theme-menu-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
+            <button type="button" class="theme-menu-item" role="menuitemradio" data-theme-mode="dark" aria-checked="false">
+              <span>始终深色</span>
+              <svg class="icon theme-menu-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </header>
@@ -14582,12 +14662,6 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         <div>
           <h1 id="bill-page-title" tabindex="-1">银行回单识别</h1>
           <p id="bill-page-subtitle">批量识别，自动汇总金额</p>
-        </div>
-        <div class="bill-topbar-actions">
-          <button id="billThemeToggleBtn" class="btn-theme bill-theme-toggle" type="button" aria-label="切换主题" title="切换主题">
-            <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-            <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-          </button>
         </div>
       </header>
 
@@ -14969,21 +15043,10 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
           <div class="bill-panel bill-settings-panel">
             <div class="bill-panel-heading">
               <div>
-                <h2>识别与界面设置</h2>
-                <p>默认在本机处理。</p>
+                <h2>系统设置</h2>
+                <p>配置识别方式、密钥与本机数据。</p>
               </div>
             </div>
-
-            <section class="bill-settings-section">
-              <h3>界面主题</h3>
-              <label class="bill-form-row bill-theme-setting"><span>主题模式</span>
-                <select id="themeModeSelect" class="bill-input">
-                  <option value="auto">跟随系统</option>
-                  <option value="light">始终浅色</option>
-                  <option value="dark">始终深色</option>
-                </select>
-              </label>
-            </section>
 
             <section class="bill-settings-section">
               <h3>识别模式</h3>
@@ -15131,8 +15194,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
      2. 主题管理
      ============================================================ */
   const themeToggleBtn = document.getElementById('themeToggleBtn');
-  const billThemeToggleBtn = document.getElementById('billThemeToggleBtn');
-  const themeModeSelect = document.getElementById('themeModeSelect');
+  const themeMenu = document.getElementById('themeMenu');
+  const themeMenuItems = Array.from(document.querySelectorAll('[data-theme-mode]'));
   const THEME_KEY = 'theme';
   const THEME_PREF_KEY = 'themePref';
   const themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -15145,24 +15208,24 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
   }
 
   function themeLabel(pref, resolved) {
-    if (pref === 'auto') {
-      return `主题：跟随系统（当前${resolved === 'dark' ? '深色' : '浅色'}），点击切换到${resolved === 'dark' ? '浅色' : '深色'}`;
-    }
-    if (pref === 'light') return '主题：浅色，点击切换到深色';
-    return '主题：深色，点击恢复跟随系统';
+    const current = resolved === 'dark' ? '深色' : '浅色';
+    const mode = pref === 'auto' ? `跟随系统（当前${current}）` : current;
+    return `主题：${mode}，点击选择主题模式`;
   }
 
-  /* 主界面和票据顶栏共用同一主题状态，按钮语义同时更新。 */
+  /* 右上角按钮和菜单选项共用同一主题状态。 */
   function syncThemeButton(pref, resolved) {
     const label = themeLabel(pref, resolved);
-    [themeToggleBtn, billThemeToggleBtn].forEach(button => {
-      if (!button) return;
-      button.title = label;
-      button.setAttribute('aria-label', label);
-      button.setAttribute('data-theme-pref', pref);
-      button.setAttribute('aria-pressed', String(pref !== 'auto'));
+    if (themeToggleBtn) {
+      themeToggleBtn.title = label;
+      themeToggleBtn.setAttribute('aria-label', label);
+      themeToggleBtn.setAttribute('data-theme-pref', pref);
+    }
+    themeMenuItems.forEach(item => {
+      const selected = item.dataset.themeMode === pref;
+      item.setAttribute('aria-checked', String(selected));
+      item.classList.toggle('selected', selected);
     });
-    if (themeModeSelect) themeModeSelect.value = pref;
   }
 
   function applyTheme(pref) {
@@ -15198,19 +15261,50 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
   }
 
-  function toggleTheme() {
-    const pref = currentPref();
-    const resolved = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-    // auto → 手动反向主题；浅色 → 深色；深色 → 恢复跟随系统。
-    if (pref === 'auto') applyTheme(resolved === 'dark' ? 'light' : 'dark');
-    else if (pref === 'light') applyTheme('dark');
-    else applyTheme('auto');
+  function openThemeMenu() {
+    if (!themeMenu) return;
+    themeMenu.hidden = false;
+    if (themeToggleBtn) themeToggleBtn.setAttribute('aria-expanded', 'true');
+    const checked = themeMenuItems.find(item => item.getAttribute('aria-checked') === 'true') || themeMenuItems[0];
+    if (checked) checked.focus();
   }
-  if (themeToggleBtn) themeToggleBtn.addEventListener('click', toggleTheme);
-  if (billThemeToggleBtn) billThemeToggleBtn.addEventListener('click', toggleTheme);
-  if (themeModeSelect) {
-    themeModeSelect.addEventListener('change', () => applyTheme(themeModeSelect.value));
+
+  function closeThemeMenu() {
+    if (!themeMenu || themeMenu.hidden) return;
+    themeMenu.hidden = true;
+    if (themeToggleBtn) themeToggleBtn.setAttribute('aria-expanded', 'false');
   }
+
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      if (themeMenu && !themeMenu.hidden) closeThemeMenu();
+      else openThemeMenu();
+    });
+  }
+
+  themeMenuItems.forEach(item => {
+    item.addEventListener('click', event => {
+      event.stopPropagation();
+      applyTheme(item.dataset.themeMode);
+      closeThemeMenu();
+      if (themeToggleBtn) themeToggleBtn.focus();
+    });
+  });
+
+  document.addEventListener('click', event => {
+    if (!themeMenu || themeMenu.hidden) return;
+    if (themeMenu.contains(event.target)) return;
+    if (themeToggleBtn && themeToggleBtn.contains(event.target)) return;
+    closeThemeMenu();
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !themeMenu || themeMenu.hidden) return;
+    closeThemeMenu();
+    if (themeToggleBtn) themeToggleBtn.focus();
+  });
+
   initTheme();
   /* ============================================================
      3. 通用工具函数
@@ -26032,7 +26126,7 @@ ${rows}</body></html>`;
     acceptance: { title: '承兑汇票识别', subtitle: '批量识别，提取票面信息' },
     invoice: { title: '发票识别与管理', subtitle: '批量排序、重命名与合并' },
     compare: { title: '三方对比', subtitle: '税务局 / K3 / HBS 发票信息核对' },
-    settings: { title: '系统设置', subtitle: '识别与界面设置' },
+    settings: { title: '系统设置', subtitle: '识别方式与本机数据配置' },
   };
   /* 票据四个业务功能与快捷区卡片的对应关系；系统设置不进入最近使用 / 置顶 */
   const BILL_PAGE_QUICK_IDS = {

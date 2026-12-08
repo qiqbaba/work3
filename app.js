@@ -40,8 +40,8 @@
      2. 主题管理
      ============================================================ */
   const themeToggleBtn = document.getElementById('themeToggleBtn');
-  const billThemeToggleBtn = document.getElementById('billThemeToggleBtn');
-  const themeModeSelect = document.getElementById('themeModeSelect');
+  const themeMenu = document.getElementById('themeMenu');
+  const themeMenuItems = Array.from(document.querySelectorAll('[data-theme-mode]'));
   const THEME_KEY = 'theme';
   const THEME_PREF_KEY = 'themePref';
   const themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -54,24 +54,24 @@
   }
 
   function themeLabel(pref, resolved) {
-    if (pref === 'auto') {
-      return `主题：跟随系统（当前${resolved === 'dark' ? '深色' : '浅色'}），点击切换到${resolved === 'dark' ? '浅色' : '深色'}`;
-    }
-    if (pref === 'light') return '主题：浅色，点击切换到深色';
-    return '主题：深色，点击恢复跟随系统';
+    const current = resolved === 'dark' ? '深色' : '浅色';
+    const mode = pref === 'auto' ? `跟随系统（当前${current}）` : current;
+    return `主题：${mode}，点击选择主题模式`;
   }
 
-  /* 主界面和票据顶栏共用同一主题状态，按钮语义同时更新。 */
+  /* 右上角按钮和菜单选项共用同一主题状态。 */
   function syncThemeButton(pref, resolved) {
     const label = themeLabel(pref, resolved);
-    [themeToggleBtn, billThemeToggleBtn].forEach(button => {
-      if (!button) return;
-      button.title = label;
-      button.setAttribute('aria-label', label);
-      button.setAttribute('data-theme-pref', pref);
-      button.setAttribute('aria-pressed', String(pref !== 'auto'));
+    if (themeToggleBtn) {
+      themeToggleBtn.title = label;
+      themeToggleBtn.setAttribute('aria-label', label);
+      themeToggleBtn.setAttribute('data-theme-pref', pref);
+    }
+    themeMenuItems.forEach(item => {
+      const selected = item.dataset.themeMode === pref;
+      item.setAttribute('aria-checked', String(selected));
+      item.classList.toggle('selected', selected);
     });
-    if (themeModeSelect) themeModeSelect.value = pref;
   }
 
   function applyTheme(pref) {
@@ -107,19 +107,50 @@
     }
   }
 
-  function toggleTheme() {
-    const pref = currentPref();
-    const resolved = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-    // auto → 手动反向主题；浅色 → 深色；深色 → 恢复跟随系统。
-    if (pref === 'auto') applyTheme(resolved === 'dark' ? 'light' : 'dark');
-    else if (pref === 'light') applyTheme('dark');
-    else applyTheme('auto');
+  function openThemeMenu() {
+    if (!themeMenu) return;
+    themeMenu.hidden = false;
+    if (themeToggleBtn) themeToggleBtn.setAttribute('aria-expanded', 'true');
+    const checked = themeMenuItems.find(item => item.getAttribute('aria-checked') === 'true') || themeMenuItems[0];
+    if (checked) checked.focus();
   }
-  if (themeToggleBtn) themeToggleBtn.addEventListener('click', toggleTheme);
-  if (billThemeToggleBtn) billThemeToggleBtn.addEventListener('click', toggleTheme);
-  if (themeModeSelect) {
-    themeModeSelect.addEventListener('change', () => applyTheme(themeModeSelect.value));
+
+  function closeThemeMenu() {
+    if (!themeMenu || themeMenu.hidden) return;
+    themeMenu.hidden = true;
+    if (themeToggleBtn) themeToggleBtn.setAttribute('aria-expanded', 'false');
   }
+
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      if (themeMenu && !themeMenu.hidden) closeThemeMenu();
+      else openThemeMenu();
+    });
+  }
+
+  themeMenuItems.forEach(item => {
+    item.addEventListener('click', event => {
+      event.stopPropagation();
+      applyTheme(item.dataset.themeMode);
+      closeThemeMenu();
+      if (themeToggleBtn) themeToggleBtn.focus();
+    });
+  });
+
+  document.addEventListener('click', event => {
+    if (!themeMenu || themeMenu.hidden) return;
+    if (themeMenu.contains(event.target)) return;
+    if (themeToggleBtn && themeToggleBtn.contains(event.target)) return;
+    closeThemeMenu();
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !themeMenu || themeMenu.hidden) return;
+    closeThemeMenu();
+    if (themeToggleBtn) themeToggleBtn.focus();
+  });
+
   initTheme();
   /* ============================================================
      3. 通用工具函数
@@ -10941,7 +10972,7 @@ ${rows}</body></html>`;
     acceptance: { title: '承兑汇票识别', subtitle: '批量识别，提取票面信息' },
     invoice: { title: '发票识别与管理', subtitle: '批量排序、重命名与合并' },
     compare: { title: '三方对比', subtitle: '税务局 / K3 / HBS 发票信息核对' },
-    settings: { title: '系统设置', subtitle: '识别与界面设置' },
+    settings: { title: '系统设置', subtitle: '识别方式与本机数据配置' },
   };
   /* 票据四个业务功能与快捷区卡片的对应关系；系统设置不进入最近使用 / 置顶 */
   const BILL_PAGE_QUICK_IDS = {

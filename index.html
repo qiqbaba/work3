@@ -53,20 +53,36 @@
         </button>
       </div>
       <div class="header-actions">
-        <button id="themeToggleBtn" class="btn-theme" type="button" title="切换到深色模式" aria-label="切换到深色模式">
-          <svg class="icon icon-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-          <svg class="icon icon-sun" viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="5"></circle>
-            <line x1="12" y1="1" x2="12" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="23"></line>
-            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-            <line x1="1" y1="12" x2="3" y2="12"></line>
-            <line x1="21" y1="12" x2="23" y2="12"></line>
-            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-          </svg>
-        </button>
+        <div class="theme-menu">
+          <button id="themeToggleBtn" class="btn-theme" type="button" title="主题设置" aria-label="主题设置" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
+            <svg class="icon icon-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+            <svg class="icon icon-sun" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="5"></circle>
+              <line x1="12" y1="1" x2="12" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="23"></line>
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+              <line x1="1" y1="12" x2="3" y2="12"></line>
+              <line x1="21" y1="12" x2="23" y2="12"></line>
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+          </button>
+          <div class="theme-menu-list" id="themeMenu" role="menu" aria-label="主题模式" hidden>
+            <button type="button" class="theme-menu-item" role="menuitemradio" data-theme-mode="auto" aria-checked="false">
+              <span>跟随系统</span>
+              <svg class="icon theme-menu-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
+            <button type="button" class="theme-menu-item" role="menuitemradio" data-theme-mode="light" aria-checked="false">
+              <span>始终浅色</span>
+              <svg class="icon theme-menu-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
+            <button type="button" class="theme-menu-item" role="menuitemradio" data-theme-mode="dark" aria-checked="false">
+              <span>始终深色</span>
+              <svg class="icon theme-menu-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </header>
@@ -287,12 +303,6 @@
         <div>
           <h1 id="bill-page-title" tabindex="-1">银行回单识别</h1>
           <p id="bill-page-subtitle">批量识别，自动汇总金额</p>
-        </div>
-        <div class="bill-topbar-actions">
-          <button id="billThemeToggleBtn" class="btn-theme bill-theme-toggle" type="button" aria-label="切换主题" title="切换主题">
-            <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-            <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-          </button>
         </div>
       </header>
 
@@ -674,21 +684,10 @@
           <div class="bill-panel bill-settings-panel">
             <div class="bill-panel-heading">
               <div>
-                <h2>识别与界面设置</h2>
-                <p>默认在本机处理。</p>
+                <h2>系统设置</h2>
+                <p>配置识别方式、密钥与本机数据。</p>
               </div>
             </div>
-
-            <section class="bill-settings-section">
-              <h3>界面主题</h3>
-              <label class="bill-form-row bill-theme-setting"><span>主题模式</span>
-                <select id="themeModeSelect" class="bill-input">
-                  <option value="auto">跟随系统</option>
-                  <option value="light">始终浅色</option>
-                  <option value="dark">始终深色</option>
-                </select>
-              </label>
-            </section>
 
             <section class="bill-settings-section">
               <h3>识别模式</h3>

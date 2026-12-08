@@ -359,16 +359,73 @@ code {
   transition: color var(--transition-normal), background var(--transition-normal);
 }
 
-.btn-theme:hover {
+.btn-theme:hover,
+.btn-theme[aria-expanded="true"] {
   color: var(--text-primary);
   background: var(--bg-subtle);
 }
 
-/* 图标随当前主题切换：浅色显示月亮（点击进入深色），深色显示太阳 */
+/* 图标随当前主题切换：浅色显示月亮，深色显示太阳；点击图标展开主题菜单 */
 .btn-theme .icon-moon { display: block; }
 .btn-theme .icon-sun { display: none; }
 [data-theme="dark"] .btn-theme .icon-moon { display: none; }
 [data-theme="dark"] .btn-theme .icon-sun { display: block; }
+
+.theme-menu {
+  position: relative;
+  display: flex;
+}
+
+.theme-menu-list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 200;
+  min-width: 156px;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.theme-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--transition-normal), background var(--transition-normal);
+}
+
+.theme-menu-item:hover {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+}
+
+.theme-menu-item.selected {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.theme-menu-check {
+  width: 15px;
+  height: 15px;
+  visibility: hidden;
+}
+
+.theme-menu-item.selected .theme-menu-check {
+  visibility: visible;
+}
 
 /* ============ Main Content ============ */
 .main-content {
@@ -2817,8 +2874,6 @@ body.bill-app-active .main-content > .container {
 .bill-topbar h1 { margin: 0; font-size: var(--fs-lg); font-weight: 650; letter-spacing: -0.02em; }
 .bill-topbar p { margin: 4px 0 0; color: var(--text-secondary); font-size: var(--fs-sm); }
 .bill-topbar-actions { display: flex; gap: 8px; flex-shrink: 0; }
-/* 主题切换已由工具箱顶栏统一提供，面板顶部不再重复一个入口 */
-.bill-theme-toggle { display: none; }
 /* 正文铺满右侧区域，只保留少量内边距防止内容贴边 */
 .bill-content {
   flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
@@ -3070,6 +3125,26 @@ body.bill-app-active .main-content > .container {
 .bill-cache-badge { margin-left: 5px; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--bg-subtle); font-size: var(--fs-xs); color: var(--text-muted); }
 .bill-settings-panel { max-width: 720px; }
 .bill-settings-panel h2 { font-size: var(--fs-lg); margin: 0 0 6px; }
+
+/* 宽屏下设置面板铺满正文，并把独立设置项排成两列，避免单列内容只占半屏 */
+@media (min-width: 1200px) {
+  .bill-settings-panel {
+    max-width: none;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 28px;
+    align-items: start;
+  }
+  .bill-settings-panel .bill-panel-heading,
+  .bill-settings-panel .bill-cloud-settings,
+  .bill-settings-panel > .bill-settings-section:last-child {
+    grid-column: 1 / -1;
+  }
+  .bill-settings-panel > .bill-settings-section:nth-of-type(2) {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
 .bill-muted { font-size: var(--fs-xs); color: var(--text-secondary); margin: 0 0 18px; line-height: 1.7; }
 .bill-form-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; font-size: var(--fs-xs); color: var(--text-secondary); }
 .bill-input-with-btn { display: flex; gap: 8px; }
@@ -3135,11 +3210,6 @@ body.bill-app-active .main-content > .container {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-.bill-theme-toggle {
-  width: 36px;
-  height: 36px;
 }
 
 .bill-panel-heading {
@@ -3656,9 +3726,7 @@ body.bill-app-active .main-content > .container {
   margin-top: 10px;
 }
 
-.bill-theme-setting {
-  max-width: 280px;
-}
+
 
 .bill-cloud-settings summary {
   cursor: pointer;
@@ -3858,10 +3926,6 @@ body.bill-app-active .main-content > .container {
   .bill-topbar .bill-btn,
   .bill-btn-sm {
     min-height: 40px;
-  }
-  .bill-theme-toggle {
-    width: 40px;
-    height: 40px;
   }
   .bill-content {
     padding: 12px 12px 24px;

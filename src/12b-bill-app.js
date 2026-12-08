@@ -8,7 +8,7 @@
     acceptance: { title: '承兑汇票识别', subtitle: '批量识别，提取票面信息' },
     invoice: { title: '发票识别与管理', subtitle: '批量排序、重命名与合并' },
     compare: { title: '三方对比', subtitle: '税务局 / K3 / HBS 发票信息核对' },
-    settings: { title: '系统设置', subtitle: '识别与界面设置' },
+    settings: { title: '系统设置', subtitle: '识别方式与本机数据配置' },
   };
   /* 票据四个业务功能与快捷区卡片的对应关系；系统设置不进入最近使用 / 置顶 */
   const BILL_PAGE_QUICK_IDS = {

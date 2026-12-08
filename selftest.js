@@ -725,13 +725,51 @@
     el('headerNav').querySelector('[data-cat="all"]').click();
     eq(el('toolGrid').querySelectorAll('.tool-card').length, T.TOOLS.length, '全部工具数量');
   });
-  t('UI: 主题切换写入 localStorage', () => {
-    const before = document.documentElement.getAttribute('data-theme');
-    el('themeToggleBtn').click();
-    const after = document.documentElement.getAttribute('data-theme');
-    assert(before !== after, '主题应变化');
-    eq(localStorage.getItem('theme'), after, 'localStorage 与 DOM 一致');
-    el('themeToggleBtn').click();
+  t('UI: 右上角主题菜单选择模式写入 localStorage', () => {
+    const savedTheme = localStorage.getItem('theme');
+    const savedPref = localStorage.getItem('themePref');
+    try {
+      const btn = el('themeToggleBtn');
+      const menu = el('themeMenu');
+      eq(menu.hidden, true, '主题菜单初始应收起');
+      btn.click();
+      eq(menu.hidden, false, '点击图标应展开主题菜单');
+      eq(btn.getAttribute('aria-expanded'), 'true', '按钮应标记展开态');
+      document.querySelector('[data-theme-mode="dark"]').click();
+      eq(menu.hidden, true, '选择后应收起菜单');
+      eq(document.documentElement.getAttribute('data-theme'), 'dark', '应切换到深色');
+      eq(localStorage.getItem('theme'), 'dark', '实际主题写入 localStorage');
+      eq(localStorage.getItem('themePref'), 'dark', '用户选择写入 localStorage');
+      eq(document.querySelector('[data-theme-mode="dark"]').getAttribute('aria-checked'), 'true', '菜单项应显示选中态');
+      document.querySelector('[data-theme-mode="auto"]').click();
+      eq(localStorage.getItem('themePref'), 'auto', '可切回跟随系统');
+    } finally {
+      if (savedTheme === null) localStorage.removeItem('theme');
+      else localStorage.setItem('theme', savedTheme);
+      if (savedPref === null) localStorage.removeItem('themePref');
+      else localStorage.setItem('themePref', savedPref);
+      document.documentElement.setAttribute('data-theme', savedTheme || 'light');
+      const restorePref = savedPref === 'dark' || savedPref === 'light' ? savedPref : 'auto';
+      document.querySelectorAll('[data-theme-mode]').forEach(item => {
+        const selected = item.dataset.themeMode === restorePref;
+        item.setAttribute('aria-checked', String(selected));
+        item.classList.toggle('selected', selected);
+      });
+    }
+  });
+  t('UI: 主题菜单点击外部可关闭', () => {
+    const btn = el('themeToggleBtn');
+    const menu = el('themeMenu');
+    btn.click();
+    eq(menu.hidden, false, '再次点击应展开菜单');
+    document.body.click();
+    eq(menu.hidden, true, '点击外部应收起菜单');
+    eq(btn.getAttribute('aria-expanded'), 'false', '按钮应恢复收起态');
+  });
+  t('UI: 设置页不再显示主题切换', () => {
+    eq(document.getElementById('themeModeSelect'), null, '设置页不应再有主题下拉框');
+    eq(document.querySelector('.bill-theme-setting'), null, '设置页不应再有主题设置区块');
+    eq(document.getElementById('billThemeToggleBtn'), null, '不应再有隐藏的重复主题按钮');
   });
   t('UI: 打开工具与返回', () => {
     openToolByName('拼接', '图片拼接');
