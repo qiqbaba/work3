@@ -2032,15 +2032,22 @@
     return text;
   }
 
-  // 表尾的合计/小计行会被误当成发票明细，必须跳过；限制字数避免把「合计科技有限公司」之类的购方名称误判
+  // 表尾的合计/小计行会被误当成发票明细，必须跳过；只认短标签，避免把「合计科技有限公司」之类的购方名称误判
   function billCompareIsSummaryRow(row) {
     if (!Array.isArray(row)) return false;
     for (const cell of row) {
-      const text = String(cell == null ? '' : cell).replace(/[\s\u3000]/g, '');
-      if (!text || text.length > 6) continue;
-      // 只匹配纯粹的汇总标签；「合计金额」这类业务字段不能当成表尾整行跳过
-      if (/^(合计|小计|总计|本页合计|本页小计|累计|以上合计)$/.test(text)) return true;
-      if (/^总金额[\d.,元]/.test(text)) return true;
+      const text = String(cell == null ? '' : cell)
+        .normalize('NFKC')
+        .replace(/[\s\u3000]/g, '')
+        .replace(/[:：]$/, '');
+      if (!text) continue;
+      // 覆盖「合计行 / 价税合计 / 金额合计 / 小写合计 / 本页金额合计」等常见表尾写法；
+      // 纯标签限制字数，避免误伤「合计科技有限公司」等企业名；带数字的标签（如「总金额660264.73」）单独放行。
+      if (text.length <= 8) {
+        if (/^(?:合计|小计|总计|累计|共计)(?:行|金额|税额|价税)?$/.test(text)) return true;
+        if (/^(?:本页|以上)?(?:价税|金额|税额|小写)?(?:合计|小计)(?:金额|税额)?$/.test(text)) return true;
+      }
+      if (text.length <= 30 && /^(?:总金额|总计|合计|价税合计|小写合计)[\d.,元]+$/.test(text)) return true;
     }
     return false;
   }
@@ -2309,7 +2316,7 @@
       label, sheet: data.name, headerRow, headerFound, cols,
       headerSpan: resolved.headerSpan, detectedNumber: resolved.detectedNumber,
       partialHeaderRow: resolved.partialHeaderRow == null ? -1 : resolved.partialHeaderRow,
-      rows: 0, valid: 0, summaryRows: 0, inheritedRows: 0, skippedRows: 0, badValues: 0,
+      rows: 0, valid: 0, summaryRows: 0, emptyNumberRows: 0, emptyNumberSamples: [], skippedRows: 0, badValues: 0,
       largeNumeric: 0, samples: [],
     };
     const readNum = (row, field) => {
@@ -2323,7 +2330,6 @@
       return value;
     };
     const map = new Map();
-    let lastNo = '';
     for (let i = resolved.dataStart || 0; i < data.text.length; i++) {
       const row = data.text[i] || [];
       const rawRow = data.raw[i] || [];
@@ -2343,18 +2349,24 @@
         const sample = cellText || (rawNo == null ? '' : String(rawNo));
         if (sample) stats.samples.push(sample.slice(0, 40));
       }
-      let no = billCompareInvoiceNo(noCell, rawNo);
+      const no = billCompareInvoiceNo(noCell, rawNo);
       if (!no) {
         // 单元格有值却认不出来（脏字符/多段数字/超长数值）时跳过，绝不能并到上一张发票上
         if (cellText) { stats.skippedRows += 1; continue; }
-        if (!lastNo) { stats.skippedRows += 1; continue; }
-        no = lastNo; // 合并单元格：发票号码只出现在首行
-        stats.inheritedRows += 1;
-      } else if (!/\d{5,}/.test(no) || /^0+$/.test(no)) {
+        // 票号为空的行一律不并入相邻发票（合计行已在上面跳过），带金额的行单独提醒
+        const hasMoney = ['amount', 'tax', 'total', 'discount', 'quantity', 'price']
+          .some(field => readNum(row, field) != null);
+        if (hasMoney) {
+          stats.emptyNumberRows += 1;
+          if (stats.emptyNumberSamples.length < 5) stats.emptyNumberSamples.push(i + 1);
+        } else {
+          stats.skippedRows += 1;
+        }
+        continue;
+      }
+      if (!/\d{5,}/.test(no) || /^0+$/.test(no)) {
         stats.skippedRows += 1;
         continue;
-      } else {
-        lastNo = no;
       }
       let rec = map.get(no);
       if (!rec) {
@@ -2807,7 +2819,10 @@
         if (agg.deriveAmount) {
           warnings.push(s.label + ' 没有不含税金额列，金额已按「价税合计 - 税额」派生');
         }
-        if (s.inheritedRows) warnings.push(s.label + ' 有 ' + s.inheritedRows + ' 行沿用上一行发票号码（合并单元格）');
+        if (s.emptyNumberRows) {
+          const where = s.emptyNumberSamples.join('、') + (s.emptyNumberRows > s.emptyNumberSamples.length ? '…' : '');
+          warnings.push(s.label + ' 有 ' + s.emptyNumberRows + ' 行发票号码为空但含金额（第 ' + where + ' 行），已跳过且未计入相邻发票，请核对原始数据');
+        }
         if (s.skippedRows) warnings.push(s.label + ' 跳过 ' + s.skippedRows + ' 行无有效发票号码');
         if (s.badValues) warnings.push(s.label + ' 有 ' + s.badValues + ' 个金额/数量单元格无法解析，已忽略');
       });
