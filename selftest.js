@@ -2114,13 +2114,14 @@
     arrEq(T.billSortRecords(recs, 'original', '').map(r => r.file_name), ['a.pdf', 'b.pdf', 'c.pdf'], '原文件名顺序');
     const r = recs[1];
     r.invoice_date = '2026年10月15日';
-    eq(T.billRenderNameTemplate(r, 2, '发票', 3, '{前缀}{序号}_{发票号码}'), '发票002_N1', '模板字段替换');
+    eq(T.billRenderNameTemplate(r, 2, '发票', 3, '{前缀}_{序号}_{发票号码}'), '发票_002_N1', '模板字段替换');
+    eq(T.billRenderNameTemplate(r, 2, '发票', 3, '{前缀}{序号}{发票号码}'), '发票_002_N1', '相邻字段自动补分隔符');
     eq(T.billRenderNameTemplate(r, 1, '', 2, '{发票号码}_{金额}'), 'N1_10.00', '空前缀 / 金额字段');
     let threw = false;
     try { T.billRenderNameTemplate(r, 1, '', 3, '{不存在}'); } catch (e) { threw = true; }
     assert(threw, '未知模板字段应报错');
-    const plan = T.billBuildRenamePlan(recs, { prefix: '发票', start: 1, digits: 3, template: '{前缀}{序号}' });
-    arrEq(plan.map(p => p.new_name), ['发票001.pdf', '发票002.pdf', '发票003.pdf'], '重命名计划');
+    const plan = T.billBuildRenamePlan(recs, { prefix: '发票', start: 1, digits: 3, template: '{前缀}_{序号}' });
+    arrEq(plan.map(p => p.new_name), ['发票_001.pdf', '发票_002.pdf', '发票_003.pdf'], '重命名计划');
   });
   t('票据: Excel 序时簿候选列识别与号码顺序', async () => {
     const xlsx = await T.buildXlsxBlob([T.billGridSheet('销售发票序时簿', ['日期', '发票号码'], [
@@ -2248,15 +2249,15 @@
     billEl('invoice-prefix').value = '发票';
     billEl('invoice-start').value = '1';
     billEl('invoice-digits').value = '3';
-    billEl('invoice-name-template').value = '{前缀}{序号}_{发票号码}';
+    billEl('invoice-name-template').value = '{前缀}_{序号}_{发票号码}';
     T.billApp.refreshPreview();
-    arrEq(T.billApp.state.invoice.preview, [`发票001_${INV_N2}.pdf`, `发票002_${INV_N1}.pdf`], '文件名预览');
+    arrEq(T.billApp.state.invoice.preview, [`发票_001_${INV_N2}.pdf`, `发票_002_${INV_N1}.pdf`], '文件名预览');
     const plan = T.billBuildRenamePlan(recs, {
-      prefix: '发票', start: 1, digits: 3, template: '{前缀}{序号}_{发票号码}',
+      prefix: '发票', start: 1, digits: 3, template: '{前缀}_{序号}_{发票号码}',
     });
     const zipBlob = await T.billRenamedZip(plan, '重命名报告');
     const rzip = await JSZip.loadAsync(await zipBlob.arrayBuffer());
-    assert(rzip.file(`发票001_${INV_N2}.pdf`) && rzip.file(`发票002_${INV_N1}.pdf`), '重命名副本: ' + Object.keys(rzip.files).join(' | '));
+    assert(rzip.file(`发票_001_${INV_N2}.pdf`) && rzip.file(`发票_002_${INV_N1}.pdf`), '重命名副本: ' + Object.keys(rzip.files).join(' | '));
     const merged = await T.billMergeRecordsToPdf(recs);
     eq((await pdfInfo(merged.blob)).pages, 2, '合成 PDF 页数');
     arrEq(merged.merged, recs.map(r => r.file_name), '按当前表格顺序合成');

@@ -1180,13 +1180,14 @@
     billQ('invoice-template-fields').innerHTML = selected + divider + palette;
   }
   function billCleanTemplate(value) {
-    return String(value || '').replace(/_{2,}/g, '_').replace(/-{2,}/g, '-').replace(/^[_\-]+|[_\-]+$/g, '');
+    return String(value || '').replace(/([_\- ])[_\- ]+/g, '$1').replace(/^[_\- ]+|[_\- ]+$/g, '');
   }
   function billToggleTemplateField(field) {
     const input = billTemplateInput();
     if (input.disabled) return;
     let value = input.value;
-    value = value.includes(field) ? billCleanTemplate(value.split(field).join('')) : value + field;
+    if (value.includes(field)) value = billCleanTemplate(value.split(field).join(''));
+    else value = !value || /[_\-.\s]$/.test(value) ? value + field : value + '_' + field;
     input.value = value;
     billRenderTemplateFields();
     billRefreshPreview();
@@ -1226,7 +1227,7 @@
     });
   }
   function billResetTemplate() {
-    billTemplateInput().value = '{前缀}{序号}';
+    billTemplateInput().value = '{前缀}_{序号}';
     billRenderTemplateFields();
     billRefreshPreview();
   }

@@ -1575,18 +1575,20 @@
     const tpl = billText(template);
     if (!tpl) throw new Error('命名模板不能为空');
     const values = billTemplateValues(rec, seq, prefix, digits);
-    let name = tpl.replace(/\{([^{}]+)\}/g, (m, key) => {
+    // 相邻字段之间没写分隔符时自动补 "_"，避免号码、日期等不同信息粘成一段。
+    const spaced = tpl.replace(/\}\s*\{/g, '}_{');
+    let name = spaced.replace(/\{([^{}]+)\}/g, (m, key) => {
       const k = '{' + key + '}';
       if (!(k in values)) throw new Error('模板字段 ' + k + ' 不存在');
       return values[k];
     });
-    name = name.replace(/([_\- ])\1+/g, '$1').replace(/^[ _\-.]+|[ _\-.]+$/g, '');
+    name = name.replace(/([_\- ])[_\- ]+/g, '$1').replace(/^[ _\-.]+|[ _\-.]+$/g, '');
     name = billCleanComponent(name, 120).replace(/^[ _\-.]+|[ _\-.]+$/g, '');
     return name || values['{序号}'];
   }
   function billBuildTargetName(rec, seq, opts) {
     const digits = Math.max(1, Math.min(8, parseInt(opts.digits, 10) || 3));
-    return billRenderNameTemplate(rec, seq, opts.prefix || '', digits, opts.template || '{前缀}{序号}');
+    return billRenderNameTemplate(rec, seq, opts.prefix || '', digits, opts.template || '{前缀}_{序号}');
   }
   function billBuildRenamePlan(records, opts) {
     const used = new Set();
@@ -1857,6 +1859,14 @@
       return [{ name: baseName(file.name), grid }];
     }
     if (/\.xls$/.test(name)) {
+      // BIFF8 的共享字符串表会把长字符串拆进多条 CONTINUE 记录，直接按字节扫
+      // 会把被切断的 20 位号码整条漏掉（曾漏 3 张，误报“不在清单中”）；
+      // 所以先按表格结构解析，取不到号码时才回退到下面的字节扫描。
+      try {
+        const sheets = await parseXlsxFile(file);
+        const hit = sheets.some(s => (s.grid || []).some(row => (row || []).some(v => /^\d{7,24}$/.test(billCellText(v)))));
+        if (hit) return sheets;
+      } catch (e) { /* 回退到字节扫描 */ }
       // BIFF8 的共享字符串常以压缩 Latin-1 保存，直接按首次出现顺序提取长数字串，
       // 与 xlrd 读出的列顺序一致；无需引入额外的 OLE2/BIFF 解析依赖。
       const bytes = new Uint8Array(await file.arrayBuffer());
