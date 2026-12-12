@@ -28,6 +28,51 @@
     const blob = await new Promise(res => cv.toBlob(res, fmt, 0.9));
     return new File([blob], name, { type: fmt });
   }
+  const PNG_CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = PNG_CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function pngChunk(type, data) {
+    const out = new Uint8Array(12 + data.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, data.length);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+    return out;
+  }
+  function withMalformedApngChunks(png, w, h) {
+    const acTL = pngChunk('acTL', new Uint8Array([0, 0, 0, 1, 0, 0, 0, 0]));
+    const fc = new Uint8Array(26);
+    const dv = new DataView(fc.buffer);
+    dv.setUint32(0, 0);
+    dv.setUint32(4, h); // 故意与 IHDR 宽高互换，复现问题文件
+    dv.setUint32(8, w);
+    dv.setUint32(12, 0);
+    dv.setUint32(16, 0);
+    dv.setUint16(20, 0);
+    dv.setUint16(22, 1000);
+    const fcTL = pngChunk('fcTL', fc);
+    const insert = new Uint8Array(acTL.length + fcTL.length);
+    insert.set(acTL, 0);
+    insert.set(fcTL, acTL.length);
+    const at = 8 + 25; // IHDR 之后
+    const out = new Uint8Array(png.length + insert.length);
+    out.set(png.subarray(0, at), 0);
+    out.set(insert, at);
+    out.set(png.subarray(at), at + insert.length);
+    return out;
+  }
   async function makePdfFile(name, texts) {
     const doc = await PDFLib.PDFDocument.create();
     const font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
@@ -152,6 +197,19 @@
     eq(T.formatBytes(1024), '1 KB', '1KB');
     eq(T.sanitizeFileName('a/b:*c'), 'a_b__c', '非法字符替换');
     eq(T.escapeHtml('<a href="x">'), '&lt;a href=&quot;x&quot;&gt;', 'HTML转义');
+  });
+  t('纯函数: stripApngChunks 移除动画块并还原静态 PNG', async () => {
+    const base = await makeImageFile('image/png', 32, 24, 'base.png');
+    const original = new Uint8Array(await base.arrayBuffer());
+    const apng = withMalformedApngChunks(original, 32, 24);
+    assert(T.isPngSignature(apng), 'APNG 应保持 PNG 签名');
+    const stripped = T.stripApngChunks(apng);
+    assert(stripped !== apng, '应检测到 APNG 并生成新字节');
+    arrEq(Array.from(stripped), Array.from(original), '去动画块后应与原 PNG 一致');
+    const doc = await PDFLib.PDFDocument.create();
+    const img = await doc.embedPng(stripped.buffer);
+    eq(img.width, 32, 'PDF 嵌入宽度');
+    eq(img.height, 24, 'PDF 嵌入高度');
   });
 
   /* --- PDF 处理 --- */
@@ -296,6 +354,16 @@
     const info = await pdfInfo(r[0].blob);
     eq(info.pages, 2, '页数');
     eq(info.sizes[0][0], 595, 'A4 宽');
+  });
+  t('img-to-pdf 兼容畸形 APNG', async () => {
+    const base = await makeImageFile('image/png', 48, 36, 'apng.png');
+    const apng = withMalformedApngChunks(new Uint8Array(await base.arrayBuffer()), 48, 36);
+    const f = new File([apng], 'apng.png', { type: 'image/png' });
+    const r = await runTool('img-to-pdf', [f], { size: 'fit', margin: 10 });
+    eq(r.length, 1, '输出文件数');
+    const info = await pdfInfo(r[0].blob);
+    eq(info.pages, 1, '页数');
+    arrEq(info.sizes[0], [68, 56], '按静态默认帧尺寸排版');
   });
   t('pdf-to-text 提取文字', async () => {
     const f = await makePdfFile('tx.pdf', ['HELLO-WORLD-ALPHA', 'SECOND-PAGE-BETA']);
@@ -2098,6 +2166,40 @@
     eq(T.billCacheStats().files, 1, '缓存条目数');
     T.billCacheClear();
     eq(T.billCacheStats().files, 0, '清空缓存');
+  });
+  t('票据工作台: 本地解析后再次走云端识别应命中缓存', async () => {
+    const billEl = id => document.getElementById('bill-' + id);
+    const realFetch = window.fetch;
+    const savedConfig = { ...T.billApp.state.config };
+    const savedMode = T.billApp.state.recognizeMode;
+    const calls = [];
+    try {
+      T.billCacheClear();
+      T.billApp.state.config = { configured: true, secret_id: 'AKIDtest', secret_key: 'testkey' };
+      T.billApp.setRecognizeMode('cloud');
+      billEl('ocr-json').value = '';
+      window.fetch = async (url, init) => {
+        if (!String(url).includes('/api/cloud/ocr')) return realFetch(url, init);
+        calls.push(String(url));
+        return {
+          ok: true,
+          json: async () => ({ Response: { MixedInvoiceItems: [{ TypeDescription: '电子发票（普通发票）', Page: 1, SingleInvoiceInfos: { VatElectronicInvoiceFull: { Number: INV_N1, Total: '1680.00', Date: '2026年10月15日' } } }], TotalPDFCount: 1 } }),
+        };
+      };
+      const f = await invPdf(INV_N1, '2026-10-15', 1680);
+      T.billApp.scanFiles([f], '测试目录');
+      await T.billApp.parseLocal();
+      eq(T.billApp.state.invoice.records[0].status, '本地解析', '首次本地解析成功');
+      await T.billApp.parseCloud();
+      const rec = T.billApp.state.invoice.records[0];
+      eq(rec.from_cache, true, '再次云端识别命中本地缓存');
+      eq(calls.length, 0, '命中缓存后不再请求云端');
+    } finally {
+      window.fetch = realFetch;
+      T.billApp.state.config = savedConfig;
+      T.billApp.setRecognizeMode(savedMode);
+      T.billCacheClear();
+    }
   });
   t('票据工作台: 排序 / 命名预览 / 重命名副本 / 合成 PDF', async () => {
     const billEl = id => document.getElementById('bill-' + id);

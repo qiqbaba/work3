@@ -11,7 +11,7 @@
     'tif', 'tiff', 'svg', 'ico', 'cur', 'avif', 'heic', 'heif'
   ];
   const IMAGE_ACCEPT = ['image/*'].concat(IMAGE_EXTS.map(ext => '.' + ext)).join(',');
-  const IMAGE_FORMAT_LABEL = 'JPG / PNG / WebP / GIF / BMP / TIFF / SVG / ICO / AVIF';
+  const IMAGE_FORMAT_LABEL = 'JPG / PNG / APNG / WebP / GIF / BMP / TIFF / SVG / ICO / AVIF';
 
   function imageExtOf(name) {
     const m = /\.([a-z0-9]+)$/i.exec(String(name || ''));
@@ -70,12 +70,58 @@
     return '';
   }
 
+  const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const APNG_ANIMATION_CHUNKS = ['acTL', 'fcTL', 'fdAT'];
+
+  function isPngSignature(bytes) {
+    if (!bytes || bytes.length < PNG_SIGNATURE.length) return false;
+    for (let i = 0; i < PNG_SIGNATURE.length; i++) {
+      if (bytes[i] !== PNG_SIGNATURE[i]) return false;
+    }
+    return true;
+  }
+
+  /* APNG 的默认帧仍存放在标准 IDAT 中，动画帧存放在 acTL / fcTL / fdAT。
+     部分核心（如 PDF 图片嵌入）会严格校验 fcTL 的帧尺寸，畸形 APNG 会直接读取失败。
+     这里移除动画块、保留默认帧，得到可被任何 PNG 解码器接受的标准静态 PNG。 */
+  function stripApngChunks(bytes) {
+    if (!isPngSignature(bytes)) return bytes;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const chunks = [];
+    let offset = PNG_SIGNATURE.length;
+    let hasApng = false;
+    while (offset + 12 <= bytes.length) {
+      const length = view.getUint32(offset);
+      if (length > 0x7fffffff || offset + 12 + length > bytes.length) return bytes;
+      const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
+      const end = offset + 12 + length;
+      if (APNG_ANIMATION_CHUNKS.indexOf(type) >= 0) hasApng = true;
+      else chunks.push(bytes.subarray(offset, end));
+      offset = end;
+      if (type === 'IEND') break;
+    }
+    if (!hasApng) return bytes;
+    if (offset < bytes.length) chunks.push(bytes.subarray(offset));
+    let total = PNG_SIGNATURE.length;
+    for (const chunk of chunks) total += chunk.length;
+    const out = new Uint8Array(total);
+    out.set(bytes.subarray(0, PNG_SIGNATURE.length), 0);
+    let pos = PNG_SIGNATURE.length;
+    for (const chunk of chunks) {
+      out.set(chunk, pos);
+      pos += chunk.length;
+    }
+    return out;
+  }
+
   async function imageFileToCanvas(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const staticBytes = stripApngChunks(bytes);
+    const source = staticBytes === bytes ? file : new Blob([staticBytes], { type: 'image/png' });
     try {
-      return await imageBlobToCanvas(file);
+      return await imageBlobToCanvas(source);
     } catch (nativeErr) {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const kind = sniffImageKind(bytes);
+      const kind = sniffImageKind(staticBytes);
       if (kind === 'tiff') {
         try {
           return await tiffToCanvas(bytes);

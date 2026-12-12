@@ -559,12 +559,18 @@
     return [value];
   }
 
-  function billCanvasQr(canvas) {
+  // jsQR 耗时与像素数成正比，裁剪块长边超过约 1K 后识别率不再提升，扫描前统一限尺寸。
+  const BILL_QR_MAX_SIDE = 1024;
+  // 页面渲染比例：1.5 时数电票二维码约 120px，足够解码，渲染耗时只有 2x 的一半。
+  const BILL_QR_RENDER_SCALE = 1.5;
+
+  function billCanvasQr(canvas, inversion) {
     const w = canvas.width, h = canvas.height;
+    if (!w || !h) return '';
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const data = ctx.getImageData(0, 0, w, h);
     if (typeof jsQR === 'function') {
-      const res = jsQR(data.data, w, h, { inversionAttempts: 'attemptBoth' });
+      const res = jsQR(data.data, w, h, { inversionAttempts: inversion || 'dontInvert' });
       if (res && res.data) return res.data;
     }
     return '';
@@ -573,8 +579,15 @@
     const cv = document.createElement('canvas');
     cv.width = Math.max(1, Math.min(w, src.width - x));
     cv.height = Math.max(1, Math.min(h, src.height - y));
-    cv.getContext('2d').drawImage(src, x, y, cv.width, cv.height, 0, 0, cv.width, cv.height);
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, x, y, cv.width, cv.height, 0, 0, cv.width, cv.height);
     return cv;
+  }
+  function billShrinkCanvas(src, maxSide) {
+    const side = Math.max(src.width, src.height);
+    if (side <= maxSide) return src;
+    const scale = maxSide / side;
+    return resizedCanvas(src, src.width * scale, src.height * scale);
   }
   async function billBarcodeDetect(canvas) {
     if (typeof BarcodeDetector === 'undefined') return '';
@@ -587,13 +600,32 @@
   }
   async function billDecodeQrFromCanvas(canvas) {
     if (!canvas || !canvas.width || !canvas.height) return '';
+    const temps = [];
     let text = '';
     try {
-      // 数电发票二维码通常在左上角，先扫描裁剪区可显著加快批量处理
-      const crop = billCropCanvas(canvas, 0, 0, Math.ceil(canvas.width * 0.62), Math.ceil(canvas.height * 0.55));
-      text = billCanvasQr(crop) || await billBarcodeDetect(crop);
-      if (!text) text = billCanvasQr(canvas) || await billBarcodeDetect(canvas);
+      // 数电票二维码固定在左上角：先扫小裁剪区，命中即返回；逐级扩大范围，
+      // 最后一次才扫整页并允许反色，兼顾老版式与扫描件。
+      // 先裁剪再限尺寸：图片发票的二维码很小，先缩整页会损失模块分辨率。
+      const regions = [
+        [0.45, 0.35, 'dontInvert'],
+        [0.62, 0.55, 'dontInvert'],
+        [1, 1, 'attemptBoth'],
+      ];
+      for (const [fx, fy, inversion] of regions) {
+        const full = fx >= 1 && fy >= 1;
+        const source = full
+          ? canvas
+          : billCropCanvas(canvas, 0, 0, Math.ceil(canvas.width * fx), Math.ceil(canvas.height * fy));
+        const target = billShrinkCanvas(source, BILL_QR_MAX_SIDE);
+        if (source !== canvas) temps.push(source);
+        if (target !== source) temps.push(target);
+        text = await billBarcodeDetect(target) || billCanvasQr(target, inversion);
+        if (text) break;
+      }
     } catch (e) { /* 渲染或解码失败按无二维码处理 */ }
+    finally {
+      temps.forEach(cv => { cv.width = 0; cv.height = 0; });
+    }
     return billText(text);
   }
   async function billPageCanvas(page, scale) {
@@ -604,26 +636,139 @@
     await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
     return cv;
   }
+  /* PDF.js 默认每份文档新建一个 Worker，批量识别时仅 Worker 启动就要 200~300ms
+     （实测单文件 240ms，复用后约 40ms）。这里常驻一组 raw worker，每份文档
+     通过 fromPort 重新包装，分析完照常销毁文档，底层 port 仍可继续复用。
+     同一个 port 的包装实例会被缓存，两份文档并发时任意一方 destroy 都会拆掉
+     共享的消息通道，因此每个 worker 同一时刻只服务一份文档：忙时排队等空闲
+     槽位，这样多份 PDF 的文本层解析才能在不同线程里真正并行。 */
+  const BILL_PDF_WORKER_MAX = 4;
+  let billPdfWorkerSlots = [];
+  let billPdfWorkerWaiters = [];
+  function billPdfWorkerLimit() {
+    const configured = Number(CONFIG && CONFIG.billParseConcurrency) || 3;
+    return Math.max(1, Math.min(BILL_PDF_WORKER_MAX, configured));
+  }
+  function billPdfSpawnWorker() {
+    if (typeof pdfjsLib === 'undefined' || typeof pdfjsLib.PDFWorker !== 'function') return null;
+    try {
+      const src = pdfjsLib.GlobalWorkerOptions && pdfjsLib.GlobalWorkerOptions.workerSrc;
+      if (!src || typeof Worker === 'undefined') return null;
+      return new Worker(src);
+    } catch (e) {
+      return null;
+    }
+  }
+  function billPdfAcquireWorker() {
+    const idle = billPdfWorkerSlots.find(slot => !slot.busy);
+    if (idle) { idle.busy = true; return Promise.resolve(idle); }
+    if (billPdfWorkerSlots.length < billPdfWorkerLimit()) {
+      const worker = billPdfSpawnWorker();
+      if (worker) {
+        const slot = { worker, busy: true };
+        billPdfWorkerSlots.push(slot);
+        return Promise.resolve(slot);
+      }
+    }
+    // 浏览器不支持 Worker 或创建失败时退回 PDF.js 默认的单文档 worker
+    if (!billPdfWorkerSlots.length) return Promise.resolve(null);
+    return new Promise(resolve => billPdfWorkerWaiters.push(resolve));
+  }
+  /** 选中 PDF 后后台预热池子：worker 脚本加载约 800ms（3 个），
+      提前建好可让第一批解析直接达到稳态速度。重复调用只补足空闲槽位。 */
+  function billPdfWarmWorkers() {
+    const limit = billPdfWorkerLimit();
+    while (billPdfWorkerSlots.length < limit) {
+      const worker = billPdfSpawnWorker();
+      if (!worker) return;
+      billPdfWorkerSlots.push({ worker, busy: false });
+    }
+  }
+  function billPdfDropWorker(slot) {
+    const index = billPdfWorkerSlots.indexOf(slot);
+    if (index >= 0) billPdfWorkerSlots.splice(index, 1);
+    try { if (slot.worker) slot.worker.terminate(); } catch (e) { /* ignore */ }
+    slot.worker = null;
+  }
+  function billPdfReleaseWorker(slot, broken) {
+    if (!slot) return;
+    if (broken) {
+      billPdfDropWorker(slot);
+      const waiter = billPdfWorkerWaiters.shift();
+      if (!waiter) return;
+      const worker = billPdfSpawnWorker();
+      if (!worker) { waiter(null); return; }
+      const next = { worker, busy: true };
+      billPdfWorkerSlots.push(next);
+      waiter(next);
+      return;
+    }
+    const waiter = billPdfWorkerWaiters.shift();
+    if (waiter) { waiter(slot); return; } // 忙碌状态直接交接给等待者
+    slot.busy = false;
+  }
+  async function billOpenPdfDocument(data, slot) {
+    if (slot && slot.worker) {
+      const worker = pdfjsLib.PDFWorker.fromPort({ port: slot.worker });
+      return await pdfjsLib.getDocument({ data, worker }).promise;
+    }
+    return await pdfjsLib.getDocument({ data }).promise;
+  }
+  /* 文本层已能给出号码、日期且金额与大写金额互相印证时，二维码只补充校验码，
+     却要付出一整页光栅化（首次渲染约 150~250ms）的代价。批量识别优先走文本层，
+     只有文本残缺（扫描件、数字被拆开）或金额与大写不一致时才回退二维码。 */
+  function billPdfNeedsQr(text) {
+    const parsed = billParsePdfInvoiceText(text);
+    if (!parsed.invoice_number || !parsed.invoice_date || !parsed.amount) return true;
+    const cn = parsed.total_cn ? billCnAmountToFloat(parsed.total_cn) : 0;
+    if (cn && Math.abs(Math.abs(cn) - Math.abs(parsed.amount)) > 0.011) return true;
+    return false;
+  }
   async function billAnalyzePdf(file, opts) {
     const out = { text: '', qrText: '', page_count: 0 };
     const data = new Uint8Array(await file.arrayBuffer());
-    const doc = await pdfjsLib.getDocument({ data }).promise;
+    const useQr = !opts || opts.useQr !== false;
+    const canvases = [];
+    const slot = await billPdfAcquireWorker();
+    let broken = false;
     try {
-      out.page_count = doc.numPages;
-      const pages = (opts && opts.allPages) ? doc.numPages : Math.min(2, doc.numPages);
-      for (let i = 1; i <= pages; i++) {
-        const page = await doc.getPage(i);
-        const tc = await page.getTextContent();
-        out.text += tc.items.map(it => it.str).join('\n') + '\n';
-        if (opts && opts.useQr !== false && !out.qrText) {
-          out.qrText = await billDecodeQrFromCanvas(await billPageCanvas(page, 2));
-          if (!out.qrText && i === 1 && doc.numPages === 1) {
-            out.qrText = await billDecodeQrFromCanvas(await billPageCanvas(page, 3));
+      let doc;
+      try {
+        doc = await billOpenPdfDocument(data, slot);
+      } catch (e) {
+        // 常驻 worker 异常时本份退回默认 worker 重试；data 已被转移给 worker，
+        // 必须重新读文件，不能复用已 detached 的缓冲区。槽位随后由下次重建。
+        broken = !!slot;
+        doc = await billOpenPdfDocument(new Uint8Array(await file.arrayBuffer()), null);
+      }
+      try {
+        out.page_count = doc.numPages;
+        const pages = (opts && opts.allPages) ? doc.numPages : Math.min(2, doc.numPages);
+        const pageProxies = [];
+        for (let i = 1; i <= pages; i++) {
+          const page = await doc.getPage(i);
+          pageProxies.push(page);
+          const tc = await page.getTextContent();
+          out.text += tc.items.map(it => it.str).join('\n') + '\n';
+        }
+        if (useQr && billPdfNeedsQr(out.text)) {
+          const qrPages = Math.min(2, pageProxies.length);
+          for (let i = 0; i < qrPages; i++) {
+            canvases.push(await billPageCanvas(pageProxies[i], BILL_QR_RENDER_SCALE));
           }
+        }
+      } finally {
+        if (typeof doc.destroy === 'function') {
+          try { await doc.destroy(); } catch (e) { /* 已销毁时忽略 */ }
         }
       }
     } finally {
-      if (typeof doc.destroy === 'function') await doc.destroy();
+      billPdfReleaseWorker(slot, broken);
+    }
+    for (const canvas of canvases) {
+      out.qrText = await billDecodeQrFromCanvas(canvas);
+      canvas.width = canvas.height = 0;
+      if (out.qrText) break;
     }
     return out;
   }
@@ -1172,8 +1317,10 @@
     if (o.useCache !== false) {
       const hit = billCacheGet(file);
       // 本次导入了 OCR 结果时必须重新解析合并，不能让缓存把新结果挡在门外；
-      // 云端识别要拿最新结果，仅当缓存本身已是云端识别成功时才直接复用。
-      if (hit && !o.ocrData && (!cloud || (hit.from_ocr && hit.status === '识别成功'))) {
+      // 其余情况只要缓存本身可用就直接复用——包括再次点「云端识别」时命中
+      // 之前本地解析写入的缓存，避免同一文件重复联网识别。需要拉取最新
+      // 云端结果时先「清空识别缓存」。
+      if (hit && !o.ocrData && billIsUsable(hit)) {
         return { ...rec, ...hit, file, path: file.name, file_name: file.name, from_cache: true };
       }
     }
@@ -1234,6 +1381,30 @@
     if (o.useCache !== false && rec.invoice_number && billIsUsable(rec)) billCachePut(file, rec);
     return rec;
   }
+  /* 固定并发队列：多张票据的 PDF 解析（worker 线程）与画布渲染、二维码解码
+     （主线程）重叠执行。每完成一个任务才派发下一个，任意时刻最多 limit 个任务在跑。
+     shouldStop() 返回 true 后不再派发新任务，已在执行的任务继续跑完，避免丢弃
+     已经付出的解析成本；limit 为 1 时行为与原来的串行 for 循环完全一致。 */
+  async function billRunPool(items, limit, task, shouldStop) {
+    const total = items.length;
+    const size = Math.max(1, Math.min(Math.floor(limit) || 1, total));
+    let next = 0;
+    const runner = async () => {
+      while (next < total) {
+        if (shouldStop && shouldStop()) return;
+        const index = next++;
+        try {
+          await task(items[index], index, total);
+        } catch (e) {
+          /* 单个任务异常不中断整批；调用方负责把失败写回记录。 */
+        }
+      }
+    };
+    const runners = [];
+    for (let i = 0; i < size; i++) runners.push(runner());
+    await Promise.all(runners);
+  }
+
   async function billBuildRecords(files, opts, onStep) {
     const o = opts || {};
     const records = [];
@@ -1498,6 +1669,101 @@
     const entries = [{ name: '00_重命名说明.txt', blob: billTextBlob(report) }];
     for (const p of plan) entries.push({ name: p.new_name, file: p.record.file });
     return billZipFiles(entries);
+  }
+
+  /* ---------------- 发票凭证号标注 ----------------
+     序时簿约定（与财务导出模板一致）：A 列发票号码、T 列凭证字号，均为 0 基下标。 */
+  function billVoucherInvoiceKey(value) {
+    let text = billCellText(value).replace(/\s+/g, '');
+    // Excel 把 20 位号码存成数值时会带 .0 尾巴
+    if (/^\d+\.0+$/.test(text)) text = text.replace(/\.0+$/, '');
+    if (!billIsInvoiceLike(text)) return '';
+    return billNormalizeNumber(text);
+  }
+  function billVoucherText(value) {
+    return billCellText(value).replace(/\s+/g, ' ').trim().slice(0, 40);
+  }
+  /** 逐行读取 A / T 两列，返回 { map: 号码→凭证号 }；表头行（A 列不是发票号码）自动跳过。 */
+  function billVoucherMapFromSheets(sheets) {
+    const map = {};
+    let duplicates = 0, skipped = 0, headerRow = -1, sheetName = '';
+    for (const sheet of sheets || []) {
+      const rows = sheet.grid || [];
+      let start = -1;
+      for (let r = 0; r < rows.length; r++) {
+        if (billVoucherInvoiceKey((rows[r] || [])[0])) { start = r; break; }
+      }
+      if (start < 0) continue;
+      if (!sheetName) { sheetName = sheet.name || ''; headerRow = start; }
+      for (let r = start; r < rows.length; r++) {
+        const row = rows[r] || [];
+        const key = billVoucherInvoiceKey(row[0]);
+        if (!key) continue;
+        const voucher = billVoucherText(row[19]);
+        if (!voucher) { skipped++; continue; }
+        if (map[key] && map[key] !== voucher) { duplicates++; continue; }
+        if (!map[key]) map[key] = voucher;
+      }
+    }
+    return { map, count: Object.keys(map).length, duplicates, skipped, sheet: sheetName, header_row: headerRow };
+  }
+  async function billReadVoucherSheets(file) {
+    const name = String(file.name || '').toLowerCase();
+    // .xls 是 BIFF8 二进制，只有 SheetJS 能同时取出 A / T 两列；
+    // 序时簿号码导入里“只扫号码”的二进制兜底在这里不适用。
+    if (/\.(xlsx|xlsm|xls)$/.test(name)) return parseXlsxFile(file);
+    if (/\.(csv|txt)$/.test(name)) {
+      const text = (await file.text()).replace(/^\ufeff/, '');
+      const grid = parseCsvGrid(text, ',;\t，').map(cells => cells.map(cell => cell.trim()));
+      return [{ name: baseName(file.name), grid }];
+    }
+    throw new Error('仅支持 .xlsx / .xls / .xlsm / .csv 序时簿文件');
+  }
+  /** 依据页面短边估算标注字号：A4 与半张数电票都保持同样的视觉大小。 */
+  function billVoucherStampFont(size) {
+    return Math.max(12, Math.min(28, Math.round(size / 30)));
+  }
+  async function billStampVoucherPdf(file, voucher) {
+    const doc = await loadPdfDoc(file);
+    if (!doc.getPageCount()) throw new Error('PDF 没有可用页面');
+    const page = doc.getPage(0);
+    const { width, height } = page.getSize();
+    const fontPx = billVoucherStampFont(Math.min(width, height));
+    const canvas = makeTextImage(String(voucher), {
+      fontPx, bold: true, color: '#c00000', pad: Math.round(fontPx * 0.3),
+    });
+    const png = await canvasToBlob(canvas, 'image/png');
+    const img = await doc.embedPng(await png.arrayBuffer());
+    // 画布像素按 0.75 折算为 PDF 点，与「添加文字」工具保持同一比例
+    const scale = 0.75;
+    const w = canvas.width * scale, h = canvas.height * scale;
+    const margin = Math.max(4, Math.min(width, height) * 0.015);
+    page.drawImage(img, {
+      x: Math.max(0, width - margin - w),
+      y: Math.max(0, height - margin - h),
+      width: w, height: h,
+    });
+    return bytesToBlob(await doc.save(), 'application/pdf');
+  }
+  async function billStampVoucherImage(file, voucher) {
+    const canvas = await imageFileToCanvas(file);
+    const ctx = canvas.getContext('2d');
+    const fontPx = Math.max(14, Math.round(canvas.width / 30));
+    const text = String(voucher);
+    ctx.font = `bold ${fontPx}px "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif`;
+    const pad = Math.round(fontPx * 0.4);
+    const textWidth = Math.ceil(ctx.measureText(text).width);
+    const boxW = Math.min(canvas.width, textWidth + pad * 2);
+    const boxH = Math.round(fontPx * 1.9);
+    const x = Math.max(0, canvas.width - boxW);
+    // 右上角铺一层半透明白底，红字压在深色底纹上也能看清
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillRect(x, 0, boxW, boxH + pad);
+    ctx.fillStyle = '#c00000';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + pad, boxH / 2 + pad / 2);
+    return canvasToBlob(canvas, 'image/png');
   }
 
   /* ---------------- Excel 序时簿号码导入 ---------------- */

@@ -464,130 +464,204 @@
 
         <!-- 发票管理 -->
         <section id="bill-page-invoice" class="bill-page">
-          <div class="bill-panel bill-invoice-source-panel">
-            <div class="bill-panel-heading">
-              <div>
-                <span class="bill-step-label">步骤 1</span>
-                <h2>选择并识别发票</h2>
-              </div>
-            </div>
-            <div class="bill-row bill-folder-row">
-              <div class="bill-folder-path" id="bill-invoice-folder-path">尚未选择发票文件夹</div>
-              <button id="bill-invoice-pick-folder" class="bill-btn bill-btn-primary" type="button">选择文件夹</button>
-              <button id="bill-invoice-pick-files" class="bill-btn bill-btn-ghost" type="button">选择文件</button>
-              <label class="bill-checkbox"><input id="bill-invoice-include-sub" type="checkbox"> 包含子文件夹</label>
-              <button id="bill-invoice-rescan" class="bill-btn bill-btn-ghost" type="button" disabled>按当前选项重扫</button>
-              <input type="file" id="bill-invoice-folder-input" webkitdirectory directory multiple hidden>
-              <input type="file" id="bill-invoice-files-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.gif,.webp,.tif,.tiff" hidden>
-            </div>
-            <div class="bill-row bill-action-row">
-              <div class="bill-action-group">
-                <button id="bill-invoice-local-parse" class="bill-btn bill-btn-primary" type="button" disabled title="从本机文件提取发票信息">开始本地解析</button>
-                <button id="bill-invoice-recognize" class="bill-btn bill-btn-ghost" type="button" disabled title="使用已导入的识别结果">使用导入结果</button>
-                <button id="bill-invoice-stop" class="bill-btn bill-btn-ghost" type="button" disabled hidden>停止</button>
-              </div>
-            </div>
-            <div class="bill-action-status-block">
-              <span class="bill-status-text" id="bill-invoice-status" role="status" aria-live="polite">请选择发票文件夹</span>
-              <div class="bill-progress bill-status-progress" id="bill-invoice-progress"><div id="bill-invoice-progress-fill"></div></div>
-              <p class="bill-ocr-source" id="bill-invoice-ocr-source">本机识别</p>
-            </div>
+          <div class="bill-subtabs" role="tablist" aria-label="发票管理功能">
+            <button id="bill-invoice-tab-info" class="bill-subtab active" type="button" role="tab" aria-selected="true" aria-controls="bill-invoice-panel-info" data-invoice-tab="info">信息识别</button>
+            <button id="bill-invoice-tab-voucher" class="bill-subtab" type="button" role="tab" aria-selected="false" aria-controls="bill-invoice-panel-voucher" data-invoice-tab="voucher">发票标注凭证号</button>
           </div>
 
-          <div class="bill-table-panel">
-            <div class="bill-table-heading">
-              <div>
-                <h2>发票列表</h2>
-                <span class="bill-table-hint">点击“详情”查看完整字段。</span>
-              </div>
-              <div class="bill-table-actions">
-                <button id="bill-invoice-merge" class="bill-btn bill-btn-ghost bill-btn-sm" type="button" disabled>合成 PDF</button>
-                <button id="bill-invoice-export" class="bill-btn bill-btn-ghost bill-btn-sm" type="button" disabled>导出 Excel</button>
-              </div>
-            </div>
-            <div class="bill-table-toolbar">
-              <label class="bill-search-field">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                <span class="sr-only">搜索发票</span>
-                <input id="bill-invoice-filter" class="bill-input" type="search" placeholder="搜索文件名、号码、购买方或销售方" autocomplete="off">
-              </label>
-              <select id="bill-invoice-status-filter" class="bill-input bill-small" aria-label="按识别状态筛选">
-                <option value="all">全部状态</option>
-                <option value="success">识别成功</option>
-                <option value="local">本地解析</option>
-                <option value="failed">失败 / 待处理</option>
-              </select>
-              <div class="bill-summary bill-inline-summary" id="bill-invoice-summary">文件 0 个 · 已识别 0 · 合计 ¥0.00</div>
-            </div>
-            <div class="bill-table-wrap">
-              <table class="bill-data-table"><thead><tr>
-                <th class="bill-col-index">#</th><th>原文件名</th><th>新文件名</th><th>发票号码</th>
-                <th>开票日期</th><th class="bill-num">金额</th><th>状态</th><th>操作</th>
-              </tr></thead><tbody id="bill-invoice-table-body"></tbody></table>
-            </div>
-            <div id="bill-invoice-mobile-list" class="bill-mobile-invoice-list"></div>
-            <div id="bill-invoice-empty" class="bill-empty-state">选择文件夹后，这里会显示发票列表</div>
-          </div>
-
-          <details class="bill-panel bill-output-panel" id="bill-invoice-output-panel">
-            <summary class="bill-output-summary">
-              <div>
-                <span class="bill-step-label">步骤 2 · 可选</span>
-                <strong>排序与批量重命名</strong>
-                <span>按号码或金额排序，生成重命名副本。</span>
-              </div>
-              <span class="bill-output-toggle">展开设置</span>
-            </summary>
-            <div class="bill-output-body">
-              <div class="bill-sort-grid">
-                <label class="bill-field"><span>排序方式</span>
-                  <select id="bill-invoice-sort-mode" class="bill-input">
-                    <option value="custom">指定发票号码顺序</option>
-                    <option value="number_asc">发票号码 升序</option>
-                    <option value="number_desc">发票号码 降序</option>
-                    <option value="amount_asc">发票金额 升序</option>
-                    <option value="amount_desc">发票金额 降序</option>
-                    <option value="date_asc">开票日期 升序</option>
-                    <option value="date_desc">开票日期 降序</option>
-                    <option value="original">原文件名顺序</option>
-                  </select>
-                </label>
-                <div class="bill-field bill-grow"><span class="bill-field-head"><span>指定发票号码顺序（换行或逗号分隔）</span>
-                  <button id="bill-invoice-import-order" class="bill-link-btn" type="button">从 Excel 导入</button>
-                  <input type="file" id="bill-invoice-order-input" accept=".xlsx,.xls,.xlsm,.csv,.txt" hidden></span>
-                  <textarea id="bill-invoice-custom-order" class="bill-input bill-textarea" rows="2" placeholder="例如：26932000001715031706"></textarea>
+          <div id="bill-invoice-panel-info" class="bill-subpanel active" role="tabpanel" aria-labelledby="bill-invoice-tab-info">
+            <div class="bill-panel bill-invoice-source-panel">
+              <div class="bill-panel-heading">
+                <div>
+                  <span class="bill-step-label">步骤 1</span>
+                  <h2>选择并识别发票</h2>
                 </div>
-                <span class="bill-sort-auto-hint">选择或输入后自动排序</span>
               </div>
-              <div class="bill-order-source-row">
-                <span>号码来源：</span><span id="bill-invoice-order-source">未导入 Excel</span>
-                <select id="bill-invoice-order-column" class="bill-input bill-small" hidden></select>
+              <div class="bill-row bill-folder-row">
+                <div class="bill-folder-path" id="bill-invoice-folder-path">尚未选择发票文件夹</div>
+                <button id="bill-invoice-pick-folder" class="bill-btn bill-btn-primary" type="button">选择文件夹</button>
+                <button id="bill-invoice-pick-files" class="bill-btn bill-btn-ghost" type="button">选择文件</button>
+                <label class="bill-checkbox"><input id="bill-invoice-include-sub" type="checkbox"> 包含子文件夹</label>
+                <button id="bill-invoice-rescan" class="bill-btn bill-btn-ghost" type="button" disabled>按当前选项重扫</button>
+                <input type="file" id="bill-invoice-folder-input" webkitdirectory directory multiple hidden>
+                <input type="file" id="bill-invoice-files-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.gif,.webp,.tif,.tiff" hidden>
               </div>
-              <div id="bill-invoice-sort-notice" class="bill-sort-notice" hidden>
-                <span class="bill-sort-notice-icon">i</span><span id="bill-invoice-sort-notice-text"></span>
-                <button id="bill-invoice-sort-notice-detail" class="bill-link-btn" type="button" hidden>查看明细</button>
+              <div class="bill-row bill-action-row">
+                <div class="bill-action-group">
+                  <button id="bill-invoice-local-parse" class="bill-btn bill-btn-primary" type="button" disabled title="从本机文件提取发票信息">开始本地解析</button>
+                  <button id="bill-invoice-recognize" class="bill-btn bill-btn-ghost" type="button" disabled title="使用已导入的识别结果">使用导入结果</button>
+                  <button id="bill-invoice-stop" class="bill-btn bill-btn-ghost" type="button" disabled hidden>停止</button>
+                </div>
               </div>
-
-              <div class="bill-rename-grid">
-                <label class="bill-field"><span>前缀</span><input id="bill-invoice-prefix" class="bill-input" value="发票" placeholder="发票"></label>
-                <label class="bill-field"><span>起始序号</span><input id="bill-invoice-start" class="bill-input" type="number" min="0" value="1"></label>
-                <label class="bill-field"><span>序号位数</span>
-                  <select id="bill-invoice-digits" class="bill-input"><option value="2">2 位</option><option value="3" selected>3 位</option><option value="4">4 位</option><option value="5">5 位</option></select>
-                </label>
-                <label class="bill-field bill-template-field"><span class="bill-field-head"><span>文件名模板</span>
-                  <button id="bill-invoice-reset-template" class="bill-link-btn" type="button">恢复默认</button></span>
-                  <input id="bill-invoice-name-template" class="bill-input" value="{前缀}{序号}" placeholder="例如：{前缀}{序号}_{发票号码}">
-                </label>
-                <button id="bill-invoice-rename" class="bill-btn bill-btn-primary bill-align-end" type="button" disabled>生成重命名副本</button>
+              <div class="bill-action-status-block">
+                <span class="bill-status-text" id="bill-invoice-status" role="status" aria-live="polite">请选择发票文件夹</span>
+                <div class="bill-progress bill-status-progress" id="bill-invoice-progress"><div id="bill-invoice-progress-fill"></div></div>
+                <p class="bill-ocr-source" id="bill-invoice-ocr-source">本机识别</p>
               </div>
-              <div class="bill-template-row">
-                <span class="bill-template-label">插入字段</span>
-                <div id="bill-invoice-template-fields" class="bill-template-chips"></div>
-                <span class="bill-template-hint">点击字段插入模板</span>
-              </div>
-              <div class="bill-name-preview-line"><span>文件名预览：</span><span id="bill-invoice-name-preview">扫描发票后显示</span></div>
             </div>
-          </details>
+
+            <div class="bill-table-panel">
+              <div class="bill-table-heading">
+                <div>
+                  <h2>发票列表</h2>
+                  <span class="bill-table-hint">点击“详情”查看完整字段。</span>
+                </div>
+                <div class="bill-table-actions">
+                  <button id="bill-invoice-merge" class="bill-btn bill-btn-ghost bill-btn-sm" type="button" disabled>合成 PDF</button>
+                  <button id="bill-invoice-export" class="bill-btn bill-btn-ghost bill-btn-sm" type="button" disabled>导出 Excel</button>
+                </div>
+              </div>
+              <div class="bill-table-toolbar">
+                <label class="bill-search-field">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                  <span class="sr-only">搜索发票</span>
+                  <input id="bill-invoice-filter" class="bill-input" type="search" placeholder="搜索文件名、号码、购买方或销售方" autocomplete="off">
+                </label>
+                <select id="bill-invoice-status-filter" class="bill-input bill-small" aria-label="按识别状态筛选">
+                  <option value="all">全部状态</option>
+                  <option value="success">识别成功</option>
+                  <option value="local">本地解析</option>
+                  <option value="failed">失败 / 待处理</option>
+                </select>
+                <div class="bill-summary bill-inline-summary" id="bill-invoice-summary">文件 0 个 · 已识别 0 · 合计 ¥0.00</div>
+              </div>
+              <div class="bill-table-wrap">
+                <table class="bill-data-table"><thead><tr>
+                  <th class="bill-col-index">#</th><th>原文件名</th><th>新文件名</th><th>发票号码</th>
+                  <th>开票日期</th><th class="bill-num">金额</th><th>状态</th><th>操作</th>
+                </tr></thead><tbody id="bill-invoice-table-body"></tbody></table>
+              </div>
+              <div id="bill-invoice-mobile-list" class="bill-mobile-invoice-list"></div>
+              <div id="bill-invoice-empty" class="bill-empty-state">选择文件夹后，这里会显示发票列表</div>
+            </div>
+
+            <details class="bill-panel bill-output-panel" id="bill-invoice-output-panel">
+              <summary class="bill-output-summary">
+                <div>
+                  <span class="bill-step-label">步骤 2 · 可选</span>
+                  <strong>排序与批量重命名</strong>
+                  <span>按号码或金额排序，生成重命名副本。</span>
+                </div>
+                <span class="bill-output-toggle">展开设置</span>
+              </summary>
+              <div class="bill-output-body">
+                <div class="bill-sort-grid">
+                  <label class="bill-field"><span>排序方式</span>
+                    <select id="bill-invoice-sort-mode" class="bill-input">
+                      <option value="custom">指定发票号码顺序</option>
+                      <option value="number_asc">发票号码 升序</option>
+                      <option value="number_desc">发票号码 降序</option>
+                      <option value="amount_asc">发票金额 升序</option>
+                      <option value="amount_desc">发票金额 降序</option>
+                      <option value="date_asc">开票日期 升序</option>
+                      <option value="date_desc">开票日期 降序</option>
+                      <option value="original">原文件名顺序</option>
+                    </select>
+                  </label>
+                  <div class="bill-field bill-grow"><span class="bill-field-head"><span>指定发票号码顺序（换行或逗号分隔）</span>
+                    <button id="bill-invoice-import-order" class="bill-link-btn" type="button">从 Excel 导入</button>
+                    <input type="file" id="bill-invoice-order-input" accept=".xlsx,.xls,.xlsm,.csv,.txt" hidden></span>
+                    <textarea id="bill-invoice-custom-order" class="bill-input bill-textarea" rows="2" placeholder="例如：26932000001715031706"></textarea>
+                  </div>
+                  <span class="bill-sort-auto-hint">选择或输入后自动排序</span>
+                </div>
+                <div class="bill-order-source-row">
+                  <span>号码来源：</span><span id="bill-invoice-order-source">未导入 Excel</span>
+                  <select id="bill-invoice-order-column" class="bill-input bill-small" hidden></select>
+                </div>
+                <div id="bill-invoice-sort-notice" class="bill-sort-notice" hidden>
+                  <span class="bill-sort-notice-icon">i</span><span id="bill-invoice-sort-notice-text"></span>
+                  <button id="bill-invoice-sort-notice-detail" class="bill-link-btn" type="button" hidden>查看明细</button>
+                </div>
+
+                <div class="bill-rename-grid">
+                  <label class="bill-field"><span>前缀</span><input id="bill-invoice-prefix" class="bill-input" value="发票" placeholder="发票"></label>
+                  <label class="bill-field"><span>起始序号</span><input id="bill-invoice-start" class="bill-input" type="number" min="0" value="1"></label>
+                  <label class="bill-field"><span>序号位数</span>
+                    <select id="bill-invoice-digits" class="bill-input"><option value="2">2 位</option><option value="3" selected>3 位</option><option value="4">4 位</option><option value="5">5 位</option></select>
+                  </label>
+                  <label class="bill-field bill-template-field"><span class="bill-field-head"><span>文件名模板</span>
+                    <button id="bill-invoice-reset-template" class="bill-link-btn" type="button">恢复默认</button></span>
+                    <input id="bill-invoice-name-template" class="bill-input" value="{前缀}{序号}" placeholder="例如：{前缀}{序号}_{发票号码}">
+                  </label>
+                  <button id="bill-invoice-rename" class="bill-btn bill-btn-primary bill-align-end" type="button" disabled>生成重命名副本</button>
+                </div>
+                <div class="bill-template-row">
+                  <span class="bill-template-label">插入字段</span>
+                  <div id="bill-invoice-template-fields" class="bill-template-chips"></div>
+                  <span class="bill-template-hint">点击字段插入模板</span>
+                </div>
+                <div class="bill-name-preview-line"><span>文件名预览：</span><span id="bill-invoice-name-preview">扫描发票后显示</span></div>
+              </div>
+            </details>
+          </div>
+
+          <div id="bill-invoice-panel-voucher" class="bill-subpanel" role="tabpanel" aria-labelledby="bill-invoice-tab-voucher" hidden>
+            <div class="bill-panel bill-invoice-source-panel">
+              <div class="bill-panel-heading">
+                <div>
+                  <span class="bill-step-label">步骤 1</span>
+                  <h2>选择发票并识别号码</h2>
+                </div>
+              </div>
+              <div class="bill-row bill-folder-row">
+                <div class="bill-folder-path" id="bill-voucher-folder-path">尚未选择发票文件夹</div>
+                <button id="bill-voucher-pick-folder" class="bill-btn bill-btn-primary" type="button">选择文件夹</button>
+                <button id="bill-voucher-pick-files" class="bill-btn bill-btn-ghost" type="button">选择文件</button>
+                <label class="bill-checkbox"><input id="bill-voucher-include-sub" type="checkbox"> 包含子文件夹</label>
+                <button id="bill-voucher-rescan" class="bill-btn bill-btn-ghost" type="button" disabled>按当前选项重扫</button>
+                <input type="file" id="bill-voucher-folder-input" webkitdirectory directory multiple hidden>
+                <input type="file" id="bill-voucher-files-input" multiple accept=".pdf,.ofd,.png,.jpg,.jpeg,.bmp,.gif,.webp,.tif,.tiff" hidden>
+              </div>
+              <div class="bill-row bill-action-row">
+                <div class="bill-action-group">
+                  <button id="bill-voucher-parse" class="bill-btn bill-btn-primary" type="button" disabled title="与信息识别页一致，从本机文件提取发票号码">开始识别号码</button>
+                  <button id="bill-voucher-stop" class="bill-btn bill-btn-ghost" type="button" disabled hidden>停止</button>
+                </div>
+              </div>
+              <div class="bill-action-status-block">
+                <span class="bill-status-text" id="bill-voucher-status" role="status" aria-live="polite">请选择发票文件夹</span>
+                <div class="bill-progress bill-status-progress" id="bill-voucher-progress"><div id="bill-voucher-progress-fill"></div></div>
+              </div>
+            </div>
+
+            <div class="bill-panel bill-invoice-source-panel">
+              <div class="bill-panel-heading">
+                <div>
+                  <span class="bill-step-label">步骤 2</span>
+                  <h2>导入凭证号序时簿</h2>
+                </div>
+              </div>
+              <div class="bill-row bill-folder-row">
+                <div class="bill-folder-path" id="bill-voucher-excel-path">尚未导入序时簿（读取 A 列发票号码、T 列凭证字号）</div>
+                <button id="bill-voucher-pick-excel" class="bill-btn bill-btn-primary" type="button">选择 Excel</button>
+                <input type="file" id="bill-voucher-excel-input" accept=".xlsx,.xls,.xlsm,.csv" hidden>
+              </div>
+              <p class="bill-ocr-source">按发票号码匹配凭证号，标注时写入每张发票首页右上角，结果以 ZIP 下载。</p>
+            </div>
+
+            <div class="bill-table-panel">
+              <div class="bill-table-heading">
+                <div>
+                  <h2>发票凭证号</h2>
+                  <span class="bill-table-hint">凭证号标注在每张发票首页的右上角。</span>
+                </div>
+                <div class="bill-table-actions">
+                  <button id="bill-voucher-stamp" class="bill-btn bill-btn-primary bill-btn-sm" type="button" disabled>标注并下载</button>
+                  <button id="bill-voucher-clear" class="bill-btn bill-btn-ghost bill-btn-sm" type="button" disabled>清空</button>
+                </div>
+              </div>
+              <div class="bill-table-toolbar">
+                <div class="bill-summary bill-inline-summary" id="bill-voucher-summary">文件 0 个 · 已识别 0 · 已匹配凭证号 0</div>
+              </div>
+              <div class="bill-table-wrap" hidden>
+                <table class="bill-data-table"><thead><tr>
+                  <th class="bill-col-index">#</th><th>原文件名</th><th>发票号码</th><th>凭证号</th><th>状态</th>
+                </tr></thead><tbody id="bill-voucher-table-body"></tbody></table>
+              </div>
+              <div id="bill-voucher-empty" class="bill-empty-state">选择文件夹后，这里会显示发票与凭证号的匹配结果</div>
+            </div>
+          </div>
         </section>
 
         <!-- 三方对比 -->

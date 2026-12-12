@@ -2986,6 +2986,12 @@ body.bill-app-active .main-content > .container {
   background: color-mix(in srgb, var(--primary) 12%, var(--bg-subtle));
   box-shadow: var(--focus-ring);
 }
+/* 发票页支持整块面板接收拖入的文件夹，给出与上传区一致的拖拽反馈 */
+.bill-invoice-source-panel.is-dragover {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--bg-surface));
+  box-shadow: var(--focus-ring);
+}
 .bill-compare-upload.has-file { border-style: solid; }
 .bill-required { margin-left: 2px; color: var(--warning); font-weight: 700; }
 /* 按钮只表示动作，已选文件名放到独立的文件条里，避免文件名伪装成按钮文案 */

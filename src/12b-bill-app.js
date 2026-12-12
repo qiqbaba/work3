@@ -29,6 +29,7 @@
       acceptance: { files: [], results: [], running: false, cancel: false, filter: 'all' },
     },
     acceptanceTab: 'info', // info | return
+    invoiceTab: 'info', // info | voucher
     returnTicket: { files: [], results: [], analyses: [], running: false, cancel: false, text: '' },
     invoice: {
       folder: '', includeSub: false, files: [], sourceFiles: [], records: [], preview: [], previewError: '', renamedNames: {},
@@ -37,6 +38,11 @@
       sortNotice: { missing: [], unmatched: [], failed: [], matched: 0, total: 0 },
     },
     compare: { tax: null, k3: null, hbs: null, diffs: [], rows: [], filter: 'all', sort: { key: '', dir: '' }, running: false, summary: '' },
+    voucher: {
+      folder: '', includeSub: false, files: [], sourceFiles: [], records: [],
+      running: false, cancel: false, stamping: false,
+      excel: { name: '', map: {}, count: 0, duplicates: 0 },
+    },
   };
   let billConfirmResolver = null;
   let billModalReturnFocus = null;
@@ -49,6 +55,8 @@
       || billState.returnTicket.running
       || billState.invoice.running
       || billState.invoice.merging
+      || billState.voucher.running
+      || billState.voucher.stamping
       || billState.compare.running
     );
   }
@@ -90,6 +98,20 @@
     bar.setAttribute('aria-valuemin', '0');
     bar.setAttribute('aria-valuemax', '100');
     bar.setAttribute('aria-valuenow', String(percent));
+  }
+  /* 进度文字前的识别方式提示：只列出本次任务真正会跑到的环节（文件名 → 二维码 → 云端 OCR），
+     避免「仅本地」或未配置密钥时仍标着云端，让人误以为文件被上传。 */
+  function billRecognizeMethodText(opts) {
+    const o = opts || {};
+    const parts = ['文件名识别'];
+    if (o.useQr !== false) parts.push('发票二维码识别');
+    if (o.cloud) parts.push('云端OCR');
+    return parts.join(' + ');
+  }
+  /* 文件名里已带 20 位号码时号码就直接来自文件名（PDF 文本层够用时连二维码都不会渲染），
+     只有图片和文件名中没有号码的文件才真的需要二维码，状态里不该虚报这一环。 */
+  function billFileNeedsQr(name) {
+    return billIsImage(name) || !billExtractFilenameNumber(name);
   }
   function billFileExt(name) {
     const parts = String(name || '').split('.');
@@ -520,6 +542,29 @@
     });
     billResetContentScroll();
   }
+
+  function billShowInvoiceTab(tab) {
+    const next = tab === 'voucher' ? 'voucher' : 'info';
+    billState.invoiceTab = next;
+    billView.querySelectorAll('[data-invoice-tab]').forEach(btn => {
+      const active = btn.dataset.invoiceTab === next;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+    });
+    ['info', 'voucher'].forEach(name => {
+      const panel = billQ('invoice-panel-' + name);
+      if (!panel) return;
+      panel.classList.toggle('active', name === next);
+      panel.hidden = name !== next;
+    });
+    if (next === 'voucher') {
+      billRenderVoucherTable();
+      billUpdateVoucherSummary();
+      billUpdateVoucherControls();
+    }
+    billResetContentScroll();
+  }
   function billReturnText() {
     const input = billQ('return-chain-input');
     return input ? input.value : '';
@@ -866,6 +911,48 @@
   }
 
   /* ------------------------------------------------------------- 发票管理 */
+  /* 文件夹选择仍用 <input webkitdirectory>：Chrome 会弹一次「将 N 个文件上传到此网站」
+     的系统确认框，页面无法关闭。拖入文件夹则不经过任何确认框，也不触发目录授权提示；
+     递归读取用 webkitGetAsEntry，拿到的 File 同样补上 webkitRelativePath。 */
+  function billReadDroppedEntry(entry, out, prefix) {
+    return new Promise(resolve => {
+      if (!entry) return resolve();
+      if (entry.isFile) {
+        entry.file(file => {
+          try {
+            Object.defineProperty(file, 'webkitRelativePath', {
+              value: (prefix ? prefix + '/' : '') + file.name, configurable: true,
+            });
+          } catch (e) { /* ignore */ }
+          out.push(file);
+          resolve();
+        }, () => resolve());
+        return;
+      }
+      if (!entry.isDirectory) return resolve();
+      const nextPrefix = prefix ? prefix + '/' + entry.name : entry.name;
+      const reader = entry.createReader();
+      // readEntries 每次最多返回 100 项，必须循环读到空数组为止
+      const step = () => reader.readEntries(async batch => {
+        if (!batch || !batch.length) { resolve(); return; }
+        for (const child of batch) await billReadDroppedEntry(child, out, nextPrefix);
+        step();
+      }, () => resolve());
+      step();
+    });
+  }
+  async function billCollectDroppedFiles(dt) {
+    const items = dt && dt.items ? Array.from(dt.items) : [];
+    const entries = items
+      .map(item => (item.kind === 'file' && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null))
+      .filter(Boolean);
+    if (!entries.length) return { files: Array.from((dt && dt.files) || []), label: '' };
+    const files = [];
+    for (const entry of entries) await billReadDroppedEntry(entry, files, '');
+    const folder = entries.length === 1 && entries[0].isDirectory ? entries[0].name : '';
+    return { files, label: folder };
+  }
+
   // 重命名只生成副本，源 File 的名称不会变；缓存命中后要恢复用户改过的显示名
   function billRestoreRenamedNames(records) {
     const map = billState.invoice.renamedNames || {};
@@ -890,6 +977,7 @@
     list = list.slice().sort((a, b) => billNaturalCompare(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
     inv.files = list;
     inv.folder = label || '所选文件';
+    if (list.some(f => billExt(f.name) === '.pdf')) billPdfWarmWorkers();
     inv.records = list.map((file, order) => {
       const hit = billCacheGet(file);
       const rec = billEmptyRecord(file);
@@ -991,6 +1079,24 @@
       </article>`;
     }).join('');
     billUpdateInvoiceControls();
+  }
+  /* 批量解析时每完成一张就整表重绘，几百行时会把主线程占满。
+     进度刷新按 150ms 合并；筛选、排序、结束等场景仍走完整重绘。 */
+  let billInvoiceRenderTimer = 0;
+  let billInvoiceRenderStamp = 0;
+  function billRenderInvoiceTableSoon() {
+    const wait = 150 - (Date.now() - billInvoiceRenderStamp);
+    if (wait <= 0) {
+      billInvoiceRenderStamp = Date.now();
+      billRenderInvoiceTable();
+      return;
+    }
+    if (billInvoiceRenderTimer) return;
+    billInvoiceRenderTimer = setTimeout(() => {
+      billInvoiceRenderTimer = 0;
+      billInvoiceRenderStamp = Date.now();
+      billRenderInvoiceTable();
+    }, wait);
   }
   function billUpdateInvoiceSummary() {
     const records = billState.invoice.records;
@@ -1272,6 +1378,67 @@
     billApplyInvoiceSort(true);
     billToast(numbers.length ? `已读取 ${numbers.length} 个号码` : '该列没有读取到发票号码', numbers.length ? 'success' : 'warn');
   }
+  /* 「信息识别」与「发票标注凭证号」两个 Tab 是同一条本地识别链路：
+     billBuildRecord 负责单文件解析，批量调度、进度、停止与收尾此前各写一份。
+     这里统一成同一驱动，差异（云端/导入、成功口径、附加字段、界面文案）由 opts 注入。 */
+  async function billParseRecordBatch(opts) {
+    const state = opts.state;
+    const pending = opts.pending;
+    const total = pending.length;
+    state.running = true;
+    state.cancel = false;
+    if (opts.onBegin) opts.onBegin();
+    billSetProgress(opts.prefix, 0);
+    let started = 0;
+    let processed = 0;
+    let success = 0;
+    await billRunPool(pending, Math.max(1, opts.limit || CONFIG.billParseConcurrency), async ({ r, i }, index) => {
+      if (state.cancel) return;
+      started++;
+      state.records[i].status = opts.cloud ? '识别中' : '本地解析中';
+      state.records[i].error = '';
+      opts.refreshSoon();
+      const methodText = billRecognizeMethodText({ cloud: !!opts.cloudApi, useQr: billFileNeedsQr(r.file_name) });
+      billSetStatus(opts.prefix, `${methodText} · 正在${opts.verb} ${started}/${total}：${r.file_name}`);
+      // 让出一次任务队列，先把「解析中」状态画出来，否则并发会把界面顶住。
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (state.cancel) return;
+      let rec;
+      try {
+        rec = await billBuildRecord(r.file, opts.buildOptions(r, index, i));
+      } catch (e) {
+        rec = billEmptyRecord(r.file);
+        rec.status = '识别失败';
+        rec.error = '解析失败：' + (e && e.message ? e.message : e);
+      }
+      if (opts.afterBuild) opts.afterBuild(rec, r);
+      state.records[i] = rec;
+      processed++;
+      if (opts.isSuccess(rec)) success++;
+      opts.refreshSoon();
+      opts.refreshSummary();
+      billSetProgress(opts.prefix, processed / total);
+    }, () => state.cancel);
+    const stopped = state.cancel;
+    state.running = false;
+    state.cancel = false;
+    if (stopped) {
+      state.records.forEach(record => {
+        if (record.status === '识别中' || record.status === '本地解析中') {
+          record.status = '待识别';
+          record.error = opts.stoppedError;
+        }
+      });
+    }
+    if (opts.onFinish) opts.onFinish(stopped);
+    billSetProgress(opts.prefix, stopped && total ? processed / total : 1);
+    if (stopped) {
+      const bar = billQ(opts.prefix + '-progress');
+      if (bar) bar.classList.remove('is-done');
+    }
+    opts.setStatus(stopped, success, total);
+    if (!stopped) billToast(opts.toast(success, total), 'success', 4800);
+  }
   async function billStartInvoiceParse(cloud) {
     const inv = billState.invoice;
     if (inv.running || inv.merging || !inv.records.length) return;
@@ -1287,66 +1454,54 @@
       .filter(({ r }) => ocrForAllRecords
         || (cloud ? r.status !== '识别成功' : ['待识别', '识别失败', '号码已提取'].includes(r.status)));
     if (!pending.length) { billToast('没有需要解析的文件', 'info'); return; }
-    inv.running = true;
-    inv.cancel = false;
-    inv.filterStatus = 'all';
-    inv.filterText = '';
-    if (billQ('invoice-status-filter')) billQ('invoice-status-filter').value = 'all';
-    if (billQ('invoice-filter')) billQ('invoice-filter').value = '';
-    clearTimeout(billSortTimer);
-    billClearSortNotice();
-    billUpdateInvoiceControls();
-    billSetProgress('invoice', 0);
-    let success = 0;
-    let processed = 0;
-    for (let cursor = 0; cursor < pending.length; cursor++) {
-      if (inv.cancel) break;
-      const { r, i } = pending[cursor];
-      inv.records[i].status = cloud ? '识别中' : '本地解析中';
-      inv.records[i].error = '';
-      billRenderInvoiceTable();
-      billSetStatus('invoice', `正在解析 ${cursor + 1}/${pending.length}：${r.file_name}`);
-      await new Promise(resolve => setTimeout(resolve, 0));
-      const rec = await billBuildRecord(r.file, {
+    await billParseRecordBatch({
+      state: inv,
+      prefix: 'invoice',
+      pending,
+      verb: '解析',
+      cloud,
+      cloudApi: useCloudApi,
+      // 云端接口按 4 次/秒限流，并发只会互相排队并加重限频退避，因此保持串行；
+      // 本机解析走并发，让 PDF.js 的 worker 解析与主线程的画布渲染、二维码解码重叠。
+      limit: useCloudApi ? 1 : CONFIG.billParseConcurrency,
+      onBegin() {
+        inv.filterStatus = 'all';
+        inv.filterText = '';
+        if (billQ('invoice-status-filter')) billQ('invoice-status-filter').value = 'all';
+        if (billQ('invoice-filter')) billQ('invoice-filter').value = '';
+        clearTimeout(billSortTimer);
+        billClearSortNotice();
+        billUpdateInvoiceControls();
+      },
+      buildOptions: (r, index, i) => ({
         useQr: true, useCache: true,
         // OCR JSON 若覆盖全部文件，按当前记录下标取（含已缓存成功的记录也必须按原下标对应）；
-        // 若只给本次待识别文件，则按 pending 游标取。
-        ocrData: cloud ? (ocrForAllRecords ? ocrList[Number.isInteger(r._billOrder) ? r._billOrder : i] : ocrList[cursor]) : null,
+        // 若只给本次待识别文件，则按待处理队列下标取（与原串行版本的游标一致）。
+        ocrData: cloud ? (ocrForAllRecords ? ocrList[Number.isInteger(r._billOrder) ? r._billOrder : i] : ocrList[index]) : null,
         cloudConfig: useCloudApi ? billState.config : null,
-      });
-      billRestoreRenamedNames([rec]);
-      inv.records[i] = rec;
-      if (Number.isInteger(r._billOrder)) rec._billOrder = r._billOrder;
-      processed++;
-      if (rec.status === '识别成功' || rec.status === '本地解析') success++;
-      billRenderInvoiceTable();
-      billUpdateInvoiceSummary();
-      billSetProgress('invoice', processed / pending.length);
-    }
-    const stopped = inv.cancel;
-    inv.running = false;
-    inv.cancel = false;
-    if (stopped) {
-      inv.records.forEach(record => {
-        if (record.status === '识别中' || record.status === '本地解析中') {
-          record.status = '待识别';
-          record.error = '任务已停止，尚未解析';
-        }
-      });
-    }
-    billRefreshPreview();
-    billUpdateInvoiceSummary();
-    billUpdateInvoiceControls();
-    billSetProgress('invoice', stopped ? processed / pending.length : 1);
-    if (stopped) {
-      const bar = billQ('invoice-progress');
-      if (bar) bar.classList.remove('is-done');
-    }
-    billApplyInvoiceSort(true);
-    billSetStatus('invoice', stopped
-      ? `已停止，已处理 ${success}/${pending.length}`
-      : `${useCloudApi ? '云端识别' : (cloud && ocrList.length ? '导入解析' : '本地解析')}完成：成功 ${success}/${pending.length}`);
-    if (!stopped) billToast(`解析完成：${success}/${pending.length} 张`, 'success', 4800);
+      }),
+      afterBuild(rec, r) {
+        billRestoreRenamedNames([rec]);
+        if (Number.isInteger(r._billOrder)) rec._billOrder = r._billOrder;
+      },
+      isSuccess: rec => rec.status === '识别成功' || rec.status === '本地解析',
+      refreshSoon: billRenderInvoiceTableSoon,
+      refreshSummary: billUpdateInvoiceSummary,
+      onFinish() {
+        billRefreshPreview();
+        billUpdateInvoiceSummary();
+        billUpdateInvoiceControls();
+        billApplyInvoiceSort(true);
+        billRenderInvoiceTable();
+      },
+      setStatus(stopped, success, total) {
+        billSetStatus('invoice', stopped
+          ? `已停止，已处理 ${success}/${total}`
+          : `${useCloudApi ? '云端识别' : (cloud && ocrList.length ? '导入解析' : '本地解析')}完成：成功 ${success}/${total}`);
+      },
+      toast: (success, total) => `解析完成：${success}/${total} 张`,
+      stoppedError: '任务已停止，尚未解析',
+    });
   }
   function billStopInvoiceParse() {
     if (!billState.invoice.running) return;
@@ -1436,6 +1591,287 @@
     const blob = await billRecordsToXlsx(inv.records);
     triggerDownload(blob, '发票信息.xlsx');
     billToast(`已导出 ${inv.records.length} 个文件记录`, 'success');
+  }
+
+  /* ------------------------------------------------ 发票：标注凭证号 */
+  // 号码与凭证号的匹配沿用信息识别页的 billBuildRecord（二维码 + PDF 文本层 + 文件名兜底）
+  function billVoucherLookup(number) {
+    const key = billVoucherInvoiceKey(number);
+    return key ? (billState.voucher.excel.map[key] || '') : '';
+  }
+  function billVoucherStatusOf(rec) {
+    if (rec.stamped && rec.voucher) return { text: '已标注', cls: 'bill-status-success' };
+    if (rec.status === '识别中' || rec.status === '本地解析中') return { text: '识别中', cls: 'bill-status-running' };
+    if (rec.invoice_number && rec.voucher) return { text: '已匹配', cls: 'bill-status-success' };
+    if (rec.invoice_number) return { text: '无凭证号', cls: 'bill-status-local' };
+    if (rec.status === '识别失败') return { text: '识别失败', cls: 'bill-status-failed' };
+    return { text: '待识别', cls: 'bill-status-pending' };
+  }
+  function billRenderVoucherTable() {
+    const v = billState.voucher;
+    const body = billQ('voucher-table-body');
+    const empty = billQ('voucher-empty');
+    if (!body || !empty) return;
+    const wrap = body.closest('.bill-table-wrap');
+    const has = v.records.length > 0;
+    if (wrap) wrap.hidden = !has;
+    empty.hidden = has;
+    empty.textContent = '选择文件夹后，这里会显示发票与凭证号的匹配结果';
+    if (!has) { body.innerHTML = ''; billUpdateVoucherControls(); return; }
+    body.innerHTML = v.records.map((rec, i) => {
+      const state = billVoucherStatusOf(rec);
+      return `<tr data-index="${i}">
+        <td>${i + 1}</td>
+        <td class="bill-ellipsis" title="${escapeHtml(rec.file_name)}">${escapeHtml(rec.file_name)}</td>
+        <td class="bill-mono">${escapeHtml(rec.invoice_number || '—')}</td>
+        <td class="bill-mono">${rec.voucher ? `<strong>${escapeHtml(rec.voucher)}</strong>` : '—'}</td>
+        <td><span class="bill-status ${state.cls}">${escapeHtml(state.text)}</span></td>
+      </tr>`;
+    }).join('');
+    billUpdateVoucherControls();
+  }
+  /* 与发票表格同理：批量识别号码时按 150ms 合并进度重绘，避免逐行刷爆主线程。 */
+  let billVoucherRenderTimer = 0;
+  let billVoucherRenderStamp = 0;
+  function billRenderVoucherTableSoon() {
+    const wait = 150 - (Date.now() - billVoucherRenderStamp);
+    if (wait <= 0) {
+      billVoucherRenderStamp = Date.now();
+      billRenderVoucherTable();
+      return;
+    }
+    if (billVoucherRenderTimer) return;
+    billVoucherRenderTimer = setTimeout(() => {
+      billVoucherRenderTimer = 0;
+      billVoucherRenderStamp = Date.now();
+      billRenderVoucherTable();
+    }, wait);
+  }
+  function billUpdateVoucherSummary() {
+    const v = billState.voucher;
+    const recognized = v.records.filter(r => r.invoice_number).length;
+    const matched = v.records.filter(r => r.voucher).length;
+    const el = billQ('voucher-summary');
+    if (!el) return;
+    el.textContent = `文件 ${v.records.length} 个 · 已识别 ${recognized} · 已匹配凭证号 ${matched}`
+      + (v.excel.name ? ` · 序时簿 ${v.excel.count} 条` : '');
+  }
+  function billUpdateVoucherControls() {
+    const v = billState.voucher;
+    const busy = v.running || v.stamping;
+    const has = v.records.length > 0;
+    const matched = v.records.filter(r => r.voucher && r.invoice_number).length;
+    const dis = (id, value) => { const el = billQ(id); if (el) el.disabled = value; };
+    const hide = (id, value) => { const el = billQ(id); if (el) el.hidden = value; };
+    dis('voucher-pick-folder', busy);
+    dis('voucher-pick-files', busy);
+    dis('voucher-include-sub', busy);
+    dis('voucher-rescan', busy || !v.sourceFiles.length);
+    dis('voucher-pick-excel', busy);
+    dis('voucher-parse', busy || !has);
+    dis('voucher-stamp', busy || !matched);
+    dis('voucher-clear', busy || (!has && !v.excel.name));
+    dis('voucher-stop', !busy);
+    hide('voucher-stop', !busy);
+  }
+  function billSetVoucherFiles(files, label) {
+    const v = billState.voucher;
+    if (v.running || v.stamping) return;
+    const source = Array.from(files || []).filter(f => BILL_SUPPORTED.test(f.name));
+    v.sourceFiles = source;
+    let list = source;
+    if (!v.includeSub) {
+      list = list.filter(f => !f.webkitRelativePath || f.webkitRelativePath.split('/').length <= 2);
+    }
+    list = list.slice().sort((a, b) => billNaturalCompare(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
+    v.files = list;
+    v.folder = label || '所选文件';
+    if (list.some(f => billExt(f.name) === '.pdf')) billPdfWarmWorkers();
+    v.records = list.map(file => {
+      const hit = billCacheGet(file);
+      const record = hit
+        ? { ...billEmptyRecord(file), ...hit, file, path: file.name, file_name: file.name, from_cache: true }
+        : billEmptyRecord(file);
+      record.voucher = billVoucherLookup(record.invoice_number);
+      return record;
+    });
+    billQ('voucher-folder-path').textContent = `${v.folder}（${list.length} 个文件）`;
+    billSetProgress('voucher', 0);
+    billRenderVoucherTable();
+    billUpdateVoucherSummary();
+    billUpdateVoucherControls();
+    const cached = v.records.filter(r => r.from_cache).length;
+    let text = `已扫描 ${list.length} 个文件`;
+    if (cached) text += `，${cached} 个从缓存恢复`;
+    if (list.length) text += '，请开始识别号码';
+    billSetStatus('voucher', text);
+    if (!list.length) billToast('没有找到支持的发票文件', 'warn');
+  }
+  async function billStartVoucherParse() {
+    const v = billState.voucher;
+    if (v.running || v.stamping || !v.records.length) return;
+    const pending = v.records.map((r, i) => ({ r, i }))
+      .filter(({ r }) => ['待识别', '识别失败', '号码已提取'].includes(r.status));
+    if (!pending.length) { billToast('没有需要识别的发票', 'info'); return; }
+    await billParseRecordBatch({
+      state: v,
+      prefix: 'voucher',
+      pending,
+      verb: '识别',
+      cloud: false,
+      cloudApi: false,
+      limit: CONFIG.billParseConcurrency,
+      onBegin() { billUpdateVoucherControls(); },
+      // 凭证号识别只在本机跑（点击按钮即「从本机文件提取」），不会上传
+      buildOptions: () => ({ useQr: true, useCache: true }),
+      afterBuild: rec => { rec.voucher = billVoucherLookup(rec.invoice_number); },
+      isSuccess: rec => !!rec.invoice_number,
+      refreshSoon: billRenderVoucherTableSoon,
+      refreshSummary: billUpdateVoucherSummary,
+      onFinish() {
+        billRenderVoucherTable();
+        billUpdateVoucherSummary();
+        billUpdateVoucherControls();
+      },
+      setStatus(stopped, success, total) {
+        billSetStatus('voucher', stopped
+          ? `已停止，已识别 ${success}/${total}`
+          : `识别完成：取得号码 ${success}/${total}`);
+      },
+      toast: (success, total) => `识别完成：${success}/${total} 张`,
+      stoppedError: '任务已停止，尚未识别',
+    });
+  }
+  function billStopVoucher() {
+    const v = billState.voucher;
+    if (!v.running && !v.stamping) return;
+    v.cancel = true;
+    const btn = billQ('voucher-stop');
+    if (btn) btn.disabled = true;
+    billSetStatus('voucher', '正在停止…');
+  }
+  async function billImportVoucherExcel(file) {
+    const v = billState.voucher;
+    if (!file || v.running || v.stamping) return false;
+    try {
+      const sheets = await billReadVoucherSheets(file);
+      const built = billVoucherMapFromSheets(sheets);
+      if (!built.count) throw new Error('未在 A 列（发票号码）与 T 列（凭证字号）找到有效数据');
+      v.excel = {
+        name: file.name, map: built.map, count: built.count, duplicates: built.duplicates,
+      };
+      billQ('voucher-excel-path').textContent = `${file.name}（${built.count} 张发票的凭证号）`;
+      v.records.forEach(rec => {
+        rec.voucher = billVoucherLookup(rec.invoice_number);
+        rec.stamped = false;
+      });
+      billRenderVoucherTable();
+      billUpdateVoucherSummary();
+      billUpdateVoucherControls();
+      const matched = v.records.filter(r => r.voucher).length;
+      billToast(`已导入 ${built.count} 条凭证号`
+        + (v.records.length ? `，匹配 ${matched}/${v.records.length} 张发票` : '')
+        + (built.duplicates ? `；${built.duplicates} 行凭证号冲突已跳过` : ''), 'success', 6000);
+      return true;
+    } catch (e) {
+      billToast('序时簿导入失败：' + (e && e.message ? e.message : e), 'error', 7000);
+      return false;
+    }
+  }
+  async function billStampVouchers() {
+    const v = billState.voucher;
+    if (v.running || v.stamping || !v.records.length) return;
+    const targets = v.records.filter(r => r.voucher && r.invoice_number);
+    if (!targets.length) {
+      billToast('没有匹配到凭证号的发票，请先导入序时簿 Excel', 'warn', 6000);
+      return;
+    }
+    v.stamping = true;
+    v.cancel = false;
+    billUpdateVoucherControls();
+    billSetProgress('voucher', 0);
+    const entries = [];
+    const skipped = [];
+    let stamped = 0;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (v.cancel) break;
+        const rec = targets[i];
+        billSetStatus('voucher', `正在标注 ${i + 1}/${targets.length}：${rec.file_name}`);
+        const ext = billFileExt(rec.file_name);
+        let ok = false;
+        try {
+          if (ext === 'PDF') {
+            entries.push({ name: rec.file.name, blob: await billStampVoucherPdf(rec.file, rec.voucher) });
+            ok = true;
+          } else if (['PNG', 'JPG', 'JPEG', 'BMP', 'GIF', 'WEBP', 'TIF', 'TIFF'].includes(ext)) {
+            entries.push({ name: baseName(rec.file.name) + '.png', blob: await billStampVoucherImage(rec.file, rec.voucher) });
+            ok = true;
+          } else {
+            skipped.push([rec.file_name, ext === 'OFD' ? 'OFD 暂不支持标注' : '不支持的格式']);
+          }
+        } catch (e) {
+          skipped.push([rec.file_name, e && e.message ? e.message : String(e)]);
+        }
+        if (ok) { rec.stamped = true; stamped++; }
+        billSetProgress('voucher', (i + 1) / targets.length);
+        billRenderVoucherTable();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      if (!entries.length) throw new Error('没有生成任何标注文件');
+      const report = [
+        '发票凭证号标注说明',
+        '',
+        `生成时间：${new Date().toLocaleString('zh-CN')}`,
+        `序时簿：${v.excel.name || '未导入'}`,
+        `已标注：${entries.length} 个文件`,
+        skipped.length ? `跳过：${skipped.length} 个文件` : '',
+        '',
+        '标注内容：每张发票首页右上角的凭证号（序时簿 A 列发票号码 → T 列凭证字号）。',
+      ];
+      if (skipped.length) report.push('', '跳过明细：', ...skipped.map(([name, reason]) => `${name}：${reason}`));
+      entries.unshift({ name: '00_标注说明.txt', blob: billSummaryText(report) });
+      const zip = await billZipFiles(entries);
+      triggerDownload(zip, `发票凭证号标注_${entries.length - 1}张.zip`);
+      billSetProgress('voucher', 1);
+      billSetStatus('voucher', v.cancel
+        ? `已停止，已标注 ${entries.length - 1} 张`
+        : `标注完成：${entries.length - 1} 张${skipped.length ? `，跳过 ${skipped.length} 张` : ''}`);
+      if (v.cancel) billToast(`已停止，已下载 ${entries.length - 1} 张标注结果`, 'warn', 6000);
+      else billToast(`已标注 ${entries.length - 1} 张发票的凭证号`, 'success', 5200);
+      if (skipped.length) {
+        billToast(`跳过 ${skipped.length} 个：${skipped.slice(0, 3).map(([n, r]) => `${n}（${r}）`).join('；')}`, 'warn', 7000);
+      }
+    } catch (e) {
+      billSetStatus('voucher', '标注失败：' + (e.message || '未知错误'));
+      billToast(e.message || '标注失败', 'error', 6000);
+    } finally {
+      v.stamping = false;
+      v.cancel = false;
+      billRenderVoucherTable();
+      billUpdateVoucherSummary();
+      billUpdateVoucherControls();
+    }
+  }
+  async function billClearVouchers() {
+    const v = billState.voucher;
+    if (v.running || v.stamping) return;
+    if (!v.records.length && !v.excel.name) return;
+    const ok = await billConfirmAction('清空凭证号标注', '清空已选发票、识别结果与导入的序时簿？');
+    if (!ok) return;
+    v.folder = '';
+    v.files = [];
+    v.sourceFiles = [];
+    v.records = [];
+    v.excel = { name: '', map: {}, count: 0, duplicates: 0 };
+    billQ('voucher-folder-path').textContent = '尚未选择发票文件夹';
+    billQ('voucher-excel-path').textContent = '尚未导入序时簿（读取 A 列发票号码、T 列凭证字号）';
+    billSetProgress('voucher', 0);
+    billSetStatus('voucher', '请选择发票文件夹');
+    billRenderVoucherTable();
+    billUpdateVoucherSummary();
+    billUpdateVoucherControls();
+    billToast('已清空凭证号标注数据', 'success');
   }
   function billShowInvoiceDetail(index) {
     const rec = billState.invoice.records[index];
@@ -1530,6 +1966,17 @@
         const next = btn.dataset.acceptanceTab === 'info' ? 'return' : 'info';
         billShowAcceptanceTab(next);
         const target = billQ('acceptance-tab-' + next);
+        if (target) target.focus();
+      });
+    });
+    billView.querySelectorAll('[data-invoice-tab]').forEach(btn => {
+      btn.addEventListener('click', () => billShowInvoiceTab(btn.dataset.invoiceTab));
+      btn.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const next = btn.dataset.invoiceTab === 'info' ? 'voucher' : 'info';
+        billShowInvoiceTab(next);
+        const target = billQ('invoice-tab-' + next);
         if (target) target.focus();
       });
     });
@@ -1665,6 +2112,31 @@
       billSetInvoiceFiles(e.target.files, '所选文件');
       e.target.value = '';
     });
+    // 直接拖入文件夹：不经过系统选择器，也不会出现上传确认 / 目录授权提示
+    [['invoice-panel-info', 'invoice'], ['invoice-panel-voucher', 'voucher']].forEach(([panelId, kind]) => {
+      const panel = billQ(panelId);
+      if (!panel) return;
+      const setDragging = on => panel.classList.toggle('is-dragover', on);
+      ['dragenter', 'dragover'].forEach(evt => panel.addEventListener(evt, e => {
+        if (!e.dataTransfer) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setDragging(true);
+      }));
+      panel.addEventListener('dragleave', e => {
+        if (e.target === panel || !panel.contains(e.relatedTarget)) setDragging(false);
+      });
+      panel.addEventListener('drop', async e => {
+        e.preventDefault();
+        setDragging(false);
+        const target = kind === 'voucher' ? billState.voucher : billState.invoice;
+        if (target.running || target.stamping || target.merging) return;
+        const dropped = await billCollectDroppedFiles(e.dataTransfer);
+        if (!dropped.files.length) { billToast('没有找到可用的发票文件', 'warn'); return; }
+        if (kind === 'voucher') billSetVoucherFiles(dropped.files, dropped.label || '拖入的发票');
+        else billSetInvoiceFiles(dropped.files, dropped.label || '拖入的发票');
+      });
+    });
     billQ('invoice-include-sub').addEventListener('change', e => {
       inv.includeSub = e.target.checked;
       if (inv.running || inv.merging) return;
@@ -1702,6 +2174,41 @@
       inv.filterStatus = e.target.value;
       billRenderInvoiceTable();
     });
+
+    const voucher = billState.voucher;
+    billQ('voucher-pick-folder').addEventListener('click', () => billQ('voucher-folder-input').click());
+    billQ('voucher-pick-files').addEventListener('click', () => billQ('voucher-files-input').click());
+    billQ('voucher-folder-input').addEventListener('change', e => {
+      const files = Array.from(e.target.files || []);
+      const folder = files.length && files[0].webkitRelativePath ? files[0].webkitRelativePath.split('/')[0] : '所选文件夹';
+      billSetVoucherFiles(files, folder);
+      e.target.value = '';
+    });
+    billQ('voucher-files-input').addEventListener('change', e => {
+      billSetVoucherFiles(e.target.files, '所选文件');
+      e.target.value = '';
+    });
+    billQ('voucher-include-sub').addEventListener('change', e => {
+      voucher.includeSub = e.target.checked;
+      if (voucher.running || voucher.stamping) return;
+      if (!voucher.sourceFiles.length) return;
+      billSetVoucherFiles(voucher.sourceFiles, voucher.folder);
+    });
+    billQ('voucher-rescan').addEventListener('click', () => {
+      if (voucher.running || voucher.stamping) return;
+      if (!voucher.sourceFiles.length) { billQ('voucher-pick-folder').click(); return; }
+      billSetVoucherFiles(voucher.sourceFiles, voucher.folder);
+      billToast('已重新扫描', 'info');
+    });
+    billQ('voucher-parse').addEventListener('click', billStartVoucherParse);
+    billQ('voucher-stop').addEventListener('click', billStopVoucher);
+    billQ('voucher-pick-excel').addEventListener('click', () => billQ('voucher-excel-input').click());
+    billQ('voucher-excel-input').addEventListener('change', e => {
+      billImportVoucherExcel(e.target.files && e.target.files[0]);
+      e.target.value = '';
+    });
+    billQ('voucher-stamp').addEventListener('click', billStampVouchers);
+    billQ('voucher-clear').addEventListener('click', billClearVouchers);
     const openInvoiceDetail = e => {
       const button = e.target.closest('[data-detail]');
       if (!button) return;
@@ -2895,6 +3402,10 @@
       billRenderInvoiceTable();
       billUpdateInvoiceSummary();
       billUpdateInvoiceControls();
+      billShowInvoiceTab(billState.invoiceTab);
+      billRenderVoucherTable();
+      billUpdateVoucherSummary();
+      billUpdateVoucherControls();
       billOnSortModeChange();
       billUpdateNamePreview();
       billLoadConfig();
@@ -2911,6 +3422,12 @@
     },
     showPage: billShowPage,
     showAcceptanceTab: billShowAcceptanceTab,
+    showInvoiceTab: billShowInvoiceTab,
+    setVoucherFiles: billSetVoucherFiles,
+    parseVoucherLocal: billStartVoucherParse,
+    stopVoucher: billStopVoucher,
+    importVoucherExcel: billImportVoucherExcel,
+    stampVouchers: billStampVouchers,
     setReturnFiles: billSetReturnFiles,
     setReturnText: billSetReturnText,
     importReturnFromInfo: billImportReturnFromInfo,

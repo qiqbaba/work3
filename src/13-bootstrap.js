@@ -22,6 +22,7 @@
     window.__test = {
       TOOLS, ORDERED_TOOLS, parsePageRanges, parseRangeGroups, parseCsvGrid, bookletOrder,
       diffLines, formatBytes, sanitizeFileName, escapeHtml, state,
+      stripApngChunks, isPngSignature,
       md5Bytes, sha256Bytes, sha512Bytes, rc4Bytes, aesCbcEncrypt,
       bytesToHex, utf8ToBytes, reportError, cancelCurrentTask, CONFIG,
       buildXlsxBlob, billGridSheet, BILL_SORT_MODES, BILL_TEMPLATE_FIELDS,
@@ -34,6 +35,8 @@
       billSortRecords, billSortStats, billRenderNameTemplate, billBuildRenamePlan,
       billPreferredLength, billReadOrderSheets, billScanOrderCandidates,
       billReadOrderNumbers, billImportOrder, billRecordsToXlsx, billResultsToXlsx,
+      billReadVoucherSheets, billVoucherMapFromSheets, billStampVoucherPdf, billStampVoucherImage,
+      billCollectDroppedFiles, billReadDroppedEntry,
       billCacheClear, billCacheStats, billDecodeQrFromCanvas,
       billMergeRecordsToPdf, billRenamedZip, billApp, billCompareRun, billCompareAggregate,
       billHmacSha256, billTc3Sign, billCloudRequest, billCloudOcrFile, billCloudError,

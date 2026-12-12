@@ -20,7 +20,10 @@ const vm = require('vm');
 
 const ROOT = __dirname;
 const SRC = path.join(ROOT, 'src');
-const read = p => fs.readFileSync(p, 'utf8');
+// Windows 上 git core.autocrlf=true 会把源码检出为 CRLF；统一成 LF 后再比对锚点，
+// 产物字节才与仓库中提交的版本一致，构建 / --check 也不会因换行符而误报。
+const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+
 const assert = (ok, msg) => { if (!ok) throw new Error('构建失败: ' + msg); };
 
 const CSS_TAG = '<link rel="stylesheet" href="./style.css">';
@@ -110,7 +113,9 @@ function escapeRegExp(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
 function writeIfChanged(rel, content) {
   const file = path.join(ROOT, rel);
-  if (fs.existsSync(file) && read(file) === content) return false;
+  // 逐字节比较：CRLF 检出的旧产物会被重写成 LF，保证与仓库中的内容一致。
+  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  if (current === content) return false;
   fs.writeFileSync(file, content, 'utf8');
   return true;
 }

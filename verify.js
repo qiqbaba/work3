@@ -11,8 +11,10 @@ const crypto = require('crypto');
 const vm = require('vm');
 
 const ROOT = __dirname;
-const sha = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-const read = p => fs.readFileSync(p, 'utf8');
+const sha = p => crypto.createHash('sha256')
+  .update(fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')).digest('hex');
+// 与 build_single.js 保持一致：忽略检出时的 CRLF，避免 Windows 上误报产物不一致
+const read = p => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const eq = (a, b, msg) => { if (a !== b) throw new Error(`${msg} (${String(a).slice(0, 80)} != ${String(b).slice(0, 80)})`); };
 const ok = (v, msg) => { if (!v) throw new Error(msg); };
 

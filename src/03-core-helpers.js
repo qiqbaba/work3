@@ -6,6 +6,7 @@
   const CONFIG = Object.freeze({
     maxAutoPdfThumbs: 8,
     pdfPreviewConcurrency: 2,
+    billParseConcurrency: 3,
     previewCacheMax: 64,
     recentMax: 8,
     downloadUrlLifetimeMs: 30000,
@@ -231,16 +232,19 @@
     return canvas;
   }
 
-  // 将任意常见格式的图片嵌入 PDF（JPG/PNG 直接嵌入，其余经 imageFileToCanvas 转 PNG）
+  // 将任意常见格式的图片嵌入 PDF（JPG/标准 PNG 直接嵌入，APNG 先取默认帧，其余经 canvas 转 PNG）
   async function embedImageFile(pdfDoc, file) {
-    const buf = await file.arrayBuffer();
-    const isPng = /png$/i.test(file.name) || file.type === 'image/png';
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const toBuffer = u8 => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    const isPng = /png$/i.test(file.name) || file.type === 'image/png' || isPngSignature(bytes);
     const isJpeg = /jpe?g$/i.test(file.name) || file.type === 'image/jpeg';
     if (isPng) {
-      try { return await pdfDoc.embedPng(buf); } catch (e) { /* fall through */ }
+      // 去掉 APNG 动画块，只保留默认帧；畸形 fcTL 不会再把 PDF 嵌入流程打断。
+      const staticPng = stripApngChunks(bytes);
+      try { return await pdfDoc.embedPng(toBuffer(staticPng)); } catch (e) { /* fall through */ }
     }
     if (isJpeg) {
-      try { return await pdfDoc.embedJpg(buf); } catch (e) { /* fall through */ }
+      try { return await pdfDoc.embedJpg(toBuffer(bytes)); } catch (e) { /* fall through */ }
     }
     const canvas = await imageFileToCanvas(file);
     const png = await canvasToBlob(canvas, 'image/png');

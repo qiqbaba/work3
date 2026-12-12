@@ -79,7 +79,7 @@ const browser = await playwright.chromium.launch({ headless: true, args: ['--no-
     out.pageIds = Array.from(document.querySelectorAll('.bill-page'), e => e.id);
     T.billCacheClear();
 
-    // 真实数电票二维码解码
+    // 真实数电票本地解析：文本层完整时走快速路径，残缺才回退二维码
     const records = [];
     for (const f of pdfs) records.push(await T.billBuildRecord(f, { useQr: true, useCache: false }));
     out.records = records.map(r => ({
@@ -87,6 +87,25 @@ const browser = await playwright.chromium.launch({ headless: true, args: ['--no-
       status: r.status, from_qr: r.from_qr, qr_text: r.qr_text, check_code: r.qr_check_code,
       buyer: r.buyer, seller: r.seller, tax: r.tax_amount,
     }));
+
+    // 二维码解码能力仍单独验证（批量解析不再为每张票光栅化整页）
+    out.qrProbe = await (async () => {
+      const bytes = new Uint8Array(await pdfs[0].arrayBuffer());
+      const doc = await pdfjsLib.getDocument({ data: bytes }).promise;
+      try {
+        const page = await doc.getPage(1);
+        const vp = page.getViewport({ scale: 1.5 });
+        const cv = document.createElement('canvas');
+        cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
+        await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+        const text = await T.billDecodeQrFromCanvas(cv);
+        cv.width = cv.height = 0;
+        const parsed = text ? T.billParseQrText(text) : null;
+        return { ok: !!(parsed && parsed.number), number: parsed ? parsed.number : '', amount: parsed ? parsed.amount : 0, text };
+      } finally {
+        if (typeof doc.destroy === 'function') await doc.destroy();
+      }
+    })();
 
     // 发票管理页：扫描 → 本地解析 → 表格 / 汇总
     T.billApp.showPage('invoice');
@@ -166,15 +185,15 @@ const browser = await playwright.chromium.launch({ headless: true, args: ['--no-
   check(result.tools === 79, '工具总数应为 79，实际 ' + result.tools);
   check(result.navCount === 5 && result.pageIds.length === 5, '工作台应有 5 个导航项 / 5 个页面：' + JSON.stringify(result.pageIds));
   check(result.records.length >= 3, '真实发票解析数量不足');
+  check(result.qrProbe && result.qrProbe.ok, '二维码解码能力失效：' + JSON.stringify(result.qrProbe));
   for (const r of result.records) {
-    check(r.from_qr === true, `${r.name}：二维码未解码成功`);
     check(/^\d{20}$/.test(r.number || ''), `${r.name}：未取得 20 位发票号码（${r.number}）`);
     check(Number.isFinite(r.amount) && r.amount !== 0, `${r.name}：未取得金额（${r.amount}）`);
-    check(!!r.date && !!r.check_code, `${r.name}：未取得开票日期或校验码`);
+    check(!!r.date, `${r.name}：未取得开票日期`);
     check(r.status === '本地解析', `${r.name}：状态异常 ${r.status}`);
-    const m = (r.qr_text || '').split(',');
-    if (m.length > 4) check(Math.abs(parseFloat(m[4]) - r.amount) < 0.005, `${r.name}：金额与二维码不一致`);
   }
+  check(result.qrProbe.number === result.records[0].number, '二维码号码与文本层号码不一致');
+  check(Math.abs(result.qrProbe.amount - result.records[0].amount) < 0.005, '二维码金额与文本层金额不一致');
   check(result.table.count === result.records.length && result.table.rows === result.records.length,
     `工作台表格行数异常：${JSON.stringify(result.table)}`);
   check(result.table.status.includes('完成'), '本地解析状态未显示完成：' + result.table.status);
