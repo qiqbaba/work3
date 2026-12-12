@@ -37,7 +37,7 @@
       billReadOrderNumbers, billImportOrder, billRecordsToXlsx, billResultsToXlsx,
       billReadVoucherSheets, billVoucherMapFromSheets, billStampVoucherPdf, billStampVoucherImage,
       billCollectDroppedFiles, billReadDroppedEntry,
-      billCacheClear, billCacheStats, billDecodeQrFromCanvas,
+      billCacheClear, billCacheStats, billCachePut, billDecodeQrFromCanvas,
       billMergeRecordsToPdf, billRenamedZip, billApp, billCompareRun, billCompareAggregate,
       billHmacSha256, billTc3Sign, billCloudRequest, billCloudOcrFile, billCloudError,
     };

@@ -2167,6 +2167,37 @@
     T.billCacheClear();
     eq(T.billCacheStats().files, 0, '清空缓存');
   });
+  t('票据工作台: 缓存可覆盖超过 400 张的整批票据', async () => {
+    T.billCacheClear();
+    try {
+      const first = new File(['x'], 'dzfp_' + '0'.repeat(20) + '.pdf', { type: 'application/pdf', lastModified: 1700000000000 });
+      for (let i = 0; i < 450; i++) {
+        const f = i === 0 ? first : new File(['x'], `dzfp_${String(i).padStart(20, '0')}.pdf`, { type: 'application/pdf', lastModified: 1700000000000 + i });
+        T.billCachePut(f, { ...T.billEmptyRecord(f), invoice_number: String(i), status: '本地解析' });
+      }
+      eq(T.billCacheStats().files, 450, '450 张票据全部写入缓存');
+      const hit = await T.billBuildRecord(first, { useQr: false });
+      eq(hit.from_cache, true, '最早的票据仍命中缓存（未被 400 上限淘汰）');
+    } finally {
+      T.billCacheClear();
+    }
+  });
+  t('票据工作台: 缓存写入合并到内存快照，退出时一次性落盘', async () => {
+    const key = 'officetoolbox.billCache.v1';
+    T.billCacheClear();
+    try {
+      const files = [0, 1, 2].map(i => new File(['x'], `dzfp_${String(i).padStart(20, '0')}.pdf`, { type: 'application/pdf', lastModified: 1700000000100 + i }));
+      for (const f of files) T.billCachePut(f, { ...T.billEmptyRecord(f), invoice_number: f.name, status: '本地解析' });
+      eq(T.billCacheStats().files, 3, '三次写入都进内存快照');
+      eq(localStorage.getItem(key), null, '写入合并期间不逐条落盘');
+      window.dispatchEvent(new Event('pagehide'));
+      eq(Object.keys(JSON.parse(localStorage.getItem(key) || '{}')).length, 3, '退出时一次性落盘全部记录');
+      T.billCacheClear();
+      eq(localStorage.getItem(key), null, '清空缓存同时清除磁盘副本');
+    } finally {
+      T.billCacheClear();
+    }
+  });
   t('票据工作台: 本地解析后再次走云端识别应命中缓存', async () => {
     const billEl = id => document.getElementById('bill-' + id);
     const realFetch = window.fetch;

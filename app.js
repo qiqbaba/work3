@@ -3687,7 +3687,8 @@
     '票据号码', '税控号', '号码', '日期', '金额', '序号', '备注',
   ]);
   const BILL_CACHE_KEY = 'officetoolbox.billCache.v1';
-  const BILL_CACHE_MAX = 400;
+  // 单批票据可能超过 500 张，上限需覆盖整批；写满时由 billCachePut 按时间淘汰最旧条目。
+  const BILL_CACHE_MAX = 6000;
 
   function billText(v) {
     return (v == null || typeof v === 'object') ? '' : String(v).trim();
@@ -4873,11 +4874,24 @@
     if (!billIsSuccess(rec)) { rec.status = '本地解析'; rec.error = ''; }
     return n;
   }
-  function billCacheRead() {
+  // 内存快照：扫描/解析阶段只读内存，写入合并后一次性落盘，
+  // 避免每张票据都解析 / 序列化整块 localStorage JSON。
+  let billCacheSnapshot = null;
+  let billCacheFlushTimer = null;
+  let billCacheDirty = false;
+  function billCacheParse(text) {
     try {
-      const v = JSON.parse(localStorage.getItem(BILL_CACHE_KEY) || '{}');
-      return (v && typeof v === 'object') ? v : {};
+      const v = JSON.parse(text || '{}');
+      return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
     } catch (e) { return {}; }
+  }
+  function billCacheRead() {
+    if (!billCacheSnapshot) {
+      let text = null;
+      try { text = localStorage.getItem(BILL_CACHE_KEY); } catch (e) { /* ignore */ }
+      billCacheSnapshot = billCacheParse(text);
+    }
+    return billCacheSnapshot;
   }
   function billCacheKey(file) {
     return [file.name, file.size, file.lastModified || 0].join('|');
@@ -4886,27 +4900,77 @@
     const hit = billCacheRead()[billCacheKey(file)];
     return hit && typeof hit === 'object' ? hit.record : null;
   }
-  function billCachePut(file, rec) {
-    try {
-      const cache = billCacheRead();
-      const keys = Object.keys(cache);
-      if (keys.length >= BILL_CACHE_MAX) {
-        keys.sort((a, b) => (cache[a].ts || 0) - (cache[b].ts || 0));
-        for (const k of keys.slice(0, keys.length - BILL_CACHE_MAX + 1)) delete cache[k];
+  function billCacheFlush() {
+    if (billCacheFlushTimer != null) {
+      clearTimeout(billCacheFlushTimer);
+      billCacheFlushTimer = null;
+    }
+    if (!billCacheDirty || !billCacheSnapshot) return;
+    const cache = billCacheSnapshot;
+    const keys = Object.keys(cache).sort((a, b) => (cache[a].ts || 0) - (cache[b].ts || 0));
+    if (keys.length > BILL_CACHE_MAX) {
+      for (const k of keys.slice(0, keys.length - BILL_CACHE_MAX)) delete cache[k];
+    }
+    // 条数没超但整块 JSON 超过 localStorage 配额时，逐条淘汰最旧缓存再重试，
+    // 避免 setItem 抛错后本次识别结果完全没写进缓存（旧实现会静默失败）。
+    const order = Object.keys(cache).sort((a, b) => (cache[a].ts || 0) - (cache[b].ts || 0));
+    for (let i = 0; i <= order.length; i++) {
+      try {
+        localStorage.setItem(BILL_CACHE_KEY, JSON.stringify(cache));
+        billCacheDirty = false;
+        return;
+      } catch (e) {
+        if (i === order.length) return; // 连空缓存都写不进去，放弃本次落盘
+        delete cache[order[i]];
       }
-      const copy = { ...rec };
-      delete copy.file;
-      cache[billCacheKey(file)] = { ts: Date.now(), record: copy };
-      localStorage.setItem(BILL_CACHE_KEY, JSON.stringify(cache));
-    } catch (e) { /* 隐私模式或容量不足时忽略缓存 */ }
+    }
+  }
+  function billCacheScheduleFlush() {
+    if (billCacheFlushTimer != null) return;
+    billCacheFlushTimer = setTimeout(() => {
+      billCacheFlushTimer = null;
+      billCacheFlush();
+    }, 200);
+  }
+  function billCachePut(file, rec) {
+    const cache = billCacheRead();
+    const keys = Object.keys(cache);
+    if (keys.length >= BILL_CACHE_MAX) {
+      keys.sort((a, b) => (cache[a].ts || 0) - (cache[b].ts || 0));
+      for (const k of keys.slice(0, keys.length - BILL_CACHE_MAX + 1)) delete cache[k];
+    }
+    const copy = { ...rec };
+    delete copy.file;
+    cache[billCacheKey(file)] = { ts: Date.now(), record: copy };
+    billCacheDirty = true;
+    billCacheScheduleFlush();
   }
   function billCacheClear() {
+    if (billCacheFlushTimer != null) {
+      clearTimeout(billCacheFlushTimer);
+      billCacheFlushTimer = null;
+    }
+    billCacheSnapshot = {};
+    billCacheDirty = false;
     try { localStorage.removeItem(BILL_CACHE_KEY); } catch (e) { /* ignore */ }
   }
   function billCacheStats() {
     const cache = billCacheRead();
     return { files: Object.keys(cache).length, results: Object.keys(cache).length };
   }
+  // 另一标签页改动时合并进内存快照，按 ts 取较新的记录；本页待写入由 pagehide 兜底落盘。
+  try {
+    window.addEventListener('storage', function (e) {
+      if (e.key !== BILL_CACHE_KEY && e.key !== null) return;
+      if (e.newValue == null) { billCacheSnapshot = {}; billCacheDirty = false; return; }
+      const cache = billCacheRead();
+      const incoming = billCacheParse(e.newValue);
+      for (const k of Object.keys(incoming)) {
+        if (!cache[k] || (incoming[k].ts || 0) > (cache[k].ts || 0)) cache[k] = incoming[k];
+      }
+    });
+    window.addEventListener('pagehide', billCacheFlush);
+  } catch (e) { /* 非浏览器环境忽略 */ }
   function billMergeTextFields(rec, parsed, onlyMissing) {
     const assign = (key, value) => {
       if (!value) return;
@@ -15075,7 +15139,7 @@ ${rows}</body></html>`;
       billReadOrderNumbers, billImportOrder, billRecordsToXlsx, billResultsToXlsx,
       billReadVoucherSheets, billVoucherMapFromSheets, billStampVoucherPdf, billStampVoucherImage,
       billCollectDroppedFiles, billReadDroppedEntry,
-      billCacheClear, billCacheStats, billDecodeQrFromCanvas,
+      billCacheClear, billCacheStats, billCachePut, billDecodeQrFromCanvas,
       billMergeRecordsToPdf, billRenamedZip, billApp, billCompareRun, billCompareAggregate,
       billHmacSha256, billTc3Sign, billCloudRequest, billCloudOcrFile, billCloudError,
     };
