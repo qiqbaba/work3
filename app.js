@@ -10345,6 +10345,8 @@ ${rows}</body></html>`;
     const focusState = activeItem && wsFileList.contains(activeItem) && active.dataset.act
       ? { index: Number(activeItem.dataset.index), act: active.dataset.act }
       : null;
+    // 列表是内部滚动容器：重渲染（如任务开始/结束）时保留滚动位置，别让用户重新找刚才的位置
+    const keepScrollTop = wsFileList.scrollTop;
     wsFileList.innerHTML = '';
     const isGrid = state.fileView === 'grid';
     wsFileList.classList.toggle('is-grid', isGrid);
@@ -10405,6 +10407,7 @@ ${rows}</body></html>`;
       });
       wsFileList.appendChild(item);
     });
+    wsFileList.scrollTop = keepScrollTop;
     updateDropzoneLabel();
     updateFileSummary();
     updateRunState();
@@ -10801,6 +10804,22 @@ ${rows}</body></html>`;
     if (wsProgressBar) wsProgressBar.setAttribute('aria-valuenow', '0');
   }
 
+  /* 结果区在很长的文件列表下方：处理完成后直接把它带进视野，
+     省去用户一路下滑找下载按钮；已在视野内则不打断当前视图 */
+  function revealResults() {
+    if (!wsResultsSection || wsResultsSection.hidden) return;
+    requestAnimationFrame(() => {
+      if (wsResultsSection.hidden) return;
+      const rect = wsResultsSection.getBoundingClientRect();
+      const inView = rect.top < window.innerHeight * 0.7 && rect.bottom > 0;
+      if (!inView) {
+        try { wsResultsSection.scrollIntoView({ block: 'start', behavior: preferredScrollBehavior() }); }
+        catch (e) { /* ignore */ }
+      }
+      focusView(wsResultsSection);
+    });
+  }
+
   function renderResults() {
     wsResultsGrid.innerHTML = '';
     wsResultsSection.hidden = state.results.length === 0;
@@ -10993,6 +11012,7 @@ ${rows}</body></html>`;
         wsProgress.classList.add('is-success');
         recordRecent(tool.id);
         renderResults();
+        revealResults();
         showToast(`处理完成，生成 ${count} 个文件`, 'success');
       }
       wsProgress.classList.remove('is-empty');

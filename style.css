@@ -1247,6 +1247,29 @@ body.is-task-busy .cat-chip {
   gap: 0.45rem;
   min-width: 0;
   max-width: 100%;
+  /* 文件多时只在列表内部滚动：卡片不再被撑到几屏高，
+     处理结果与「开始处理」都不会被推到很远的下方 */
+  max-height: min(48vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  /* 给滚动条和卡片 hover 阴影留出空间，避免边缘被裁切 */
+  padding: 3px 7px 5px 3px;
+}
+
+.file-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.file-list::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-full);
+}
+
+.file-list:empty {
+  display: none;
 }
 
 .file-item {
@@ -1808,15 +1831,23 @@ body.is-task-busy .cat-chip {
 /* ============ Results ============ */
 .results-section {
   margin-top: 1.75rem;
+  /* scrollIntoView 时避开吸顶的站点头部 */
+  scroll-margin-top: calc(var(--header-h) + 12px);
 }
 
+/* 结果多时标题栏吸顶：翻看结果的同时「打包下载 ZIP」始终可点 */
 .results-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
-  margin-bottom: 1rem;
+  position: sticky;
+  top: var(--header-h);
+  z-index: 20;
+  margin: 0 0 1rem;
+  padding: 0.6rem 0;
+  background: var(--bg-page);
 }
 
 .results-heading {
@@ -2450,6 +2481,14 @@ body.quick-dragging {
     flex: 1 1 100%;
     text-align: left;
     margin-left: 0;
+  }
+  /* 窄屏头部实际高度为 60px，结果标题栏吸顶位置随之收紧 */
+  .results-header {
+    top: 60px;
+  }
+  /* 手机上列表窗口再收一点，保证结果区始终紧跟在操作条之后 */
+  .file-list {
+    max-height: min(42vh, 420px);
   }
   .card {
     padding: 1.25rem;

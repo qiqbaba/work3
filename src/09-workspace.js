@@ -404,6 +404,8 @@
     const focusState = activeItem && wsFileList.contains(activeItem) && active.dataset.act
       ? { index: Number(activeItem.dataset.index), act: active.dataset.act }
       : null;
+    // 列表是内部滚动容器：重渲染（如任务开始/结束）时保留滚动位置，别让用户重新找刚才的位置
+    const keepScrollTop = wsFileList.scrollTop;
     wsFileList.innerHTML = '';
     const isGrid = state.fileView === 'grid';
     wsFileList.classList.toggle('is-grid', isGrid);
@@ -464,6 +466,7 @@
       });
       wsFileList.appendChild(item);
     });
+    wsFileList.scrollTop = keepScrollTop;
     updateDropzoneLabel();
     updateFileSummary();
     updateRunState();
