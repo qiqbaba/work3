@@ -347,13 +347,18 @@
     eq(r.length, 1, '范围限定');
     eq(r[0].name.includes('第2页'), true, '文件名页码');
   });
-  t('img-to-pdf A4 转换', async () => {
+  t('img-to-pdf A4 按图片宽高比自动横竖', async () => {
     const i1 = await makeImageFile('image/png', 300, 200, 'a.png');
     const i2 = await makeImageFile('image/jpeg', 400, 300, 'b.jpg');
-    const r = await runTool('img-to-pdf', [i1, i2], { size: 'a4', margin: 24 });
+    const i3 = await makeImageFile('image/png', 200, 300, 'c.png');
+    const i4 = await makeImageFile('image/png', 300, 300, 'd.png');
+    const r = await runTool('img-to-pdf', [i1, i2, i3, i4], { size: 'a4', margin: 24 });
     const info = await pdfInfo(r[0].blob);
-    eq(info.pages, 2, '页数');
-    eq(info.sizes[0][0], 595, 'A4 宽');
+    eq(info.pages, 4, '页数');
+    arrEq(info.sizes[0], [842, 595], '横图用横向页');
+    arrEq(info.sizes[1], [842, 595], '横图用横向页');
+    arrEq(info.sizes[2], [595, 842], '竖图用纵向页');
+    arrEq(info.sizes[3], [595, 842], '方图用纵向页');
   });
   t('img-to-pdf 兼容畸形 APNG', async () => {
     const base = await makeImageFile('image/png', 48, 36, 'apng.png');
