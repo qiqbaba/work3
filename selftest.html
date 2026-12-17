@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>办公文件工具箱 - 离线 PDF 与图片处理</title>
   <link rel="icon" href="data:,">
-  <meta name="description" content="纯本地离线运行的办公文件工具箱：PDF 合并拆分、水印页码、压缩转换、安全净化、文档对比、图片处理等 79 项常用功能，并提供票据工作台，零文件上传保障隐私。">
+  <meta name="description" content="纯本地离线运行的办公文件工具箱：PDF 合并拆分、水印页码、压缩转换、安全净化、文档对比、图片处理等 80 项常用功能，并提供票据工作台，零文件上传保障隐私。">
   <script>
     (function () {
       try {
@@ -170,28 +170,55 @@
             <div class="ws-col-files">
               <div class="ws-col-head">
                 <h3 class="ws-col-title">选择文件</h3>
-                <div class="file-view-switch" role="group" aria-label="文件预览显示方式">
-                  <button type="button" class="file-view-btn active" id="fileViewListBtn" title="紧凑列表" aria-label="紧凑列表" aria-pressed="true">
-                    <svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
-                  </button>
-                  <button type="button" class="file-view-btn" id="fileViewGridBtn" title="放大缩略图" aria-label="放大缩略图" aria-pressed="false">
-                    <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect></svg>
-                  </button>
+                <div class="file-head-tools">
+                  <label class="file-sort-control" for="wsSortSelect">
+                    <span class="file-sort-label">排序</span>
+                    <select class="file-sort-select" id="wsSortSelect" aria-label="文件排序方式" title="按文件名或大小重新排序；选择“默认顺序”可恢复手动拖拽排序">
+                      <option value="upload">默认顺序</option>
+                      <option value="name-asc">文件名升序</option>
+                      <option value="name-desc">文件名降序</option>
+                      <option value="size-asc">大小升序</option>
+                      <option value="size-desc">大小降序</option>
+                    </select>
+                  </label>
+                  <div class="file-view-switch" role="group" aria-label="文件预览显示方式">
+                    <button type="button" class="file-view-btn active" id="fileViewListBtn" title="紧凑列表" aria-label="紧凑列表" aria-pressed="true">
+                      <svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+                    </button>
+                    <button type="button" class="file-view-btn" id="fileViewGridBtn" title="放大缩略图" aria-label="放大缩略图" aria-pressed="false">
+                      <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect></svg>
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div class="dropzone" id="wsDropzone" tabindex="0" role="button" aria-label="选择文件">
-                <input type="file" id="wsFileInput" style="display: none;">
-                <div class="dropzone-icon">
-                  <svg class="icon icon-lg" viewBox="0 0 24 24">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="17 8 12 3 7 8"></polyline>
-                    <line x1="12" y1="3" x2="12" y2="15"></line>
-                  </svg>
+              <div class="file-toolbar" id="wsFileToolbar">
+                <div class="dropzone" id="wsDropzone" tabindex="0" role="button" aria-label="选择文件">
+                  <input type="file" id="wsFileInput" style="display: none;">
+                  <div class="dropzone-icon">
+                    <svg class="icon icon-lg" viewBox="0 0 24 24">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="17 8 12 3 7 8"></polyline>
+                      <line x1="12" y1="3" x2="12" y2="15"></line>
+                    </svg>
+                  </div>
+                  <p class="dropzone-text" id="wsDropzoneText">点击选择或拖拽文件到此处</p>
+                  <p class="dropzone-hint" id="wsDropzoneHint"></p>
                 </div>
-                <p class="dropzone-text" id="wsDropzoneText">点击选择或拖拽文件到此处</p>
-                <p class="dropzone-hint" id="wsDropzoneHint"></p>
+                <div class="file-summary" id="wsFileSummary" hidden></div>
               </div>
-              <div class="file-summary" id="wsFileSummary" hidden></div>
+              <div class="file-keyword-upload">
+                <label class="file-keyword-label" for="wsKeywordInput">按关键词上传</label>
+                <input type="text" class="file-keyword-input" id="wsKeywordInput" placeholder="输入文件名关键词，如：发票" autocomplete="off" spellcheck="false">
+                <label class="file-keyword-check" title="勾选后一并加入子文件夹中文件名包含关键词的文件">
+                  <input type="checkbox" id="wsRecurseSub">
+                  <span>递归子文件夹</span>
+                </label>
+                <button type="button" class="file-folder-btn" id="wsFolderBtn" title="选择文件夹，只加入该文件夹中文件名包含关键词的文件，可选是否递归子文件夹">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+                  选择文件夹
+                </button>
+                <input type="file" id="wsFolderInput" webkitdirectory multiple hidden>
+              </div>
               <div class="file-list" id="wsFileList"></div>
             </div>
             <div class="ws-col-options">

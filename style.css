@@ -1007,12 +1007,37 @@ body.is-task-busy .cat-chip {
   opacity: 0.55;
 }
 
+/* 文件工具栏：已有文件时「继续添加」收成小按钮，与汇总信息排成一行 */
+.file-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.file-toolbar .dropzone {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.file-toolbar .dropzone.is-compact {
+  flex: 0 0 auto;
+  padding: 0.42rem 0.8rem;
+  gap: 0.35rem;
+}
+
+.file-toolbar .dropzone.is-compact .dropzone-text {
+  font-size: var(--fs-sm);
+}
+
 /* 文件汇总行：数量 / 总大小 / 清空 */
 .file-summary {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 auto;
   gap: 0.6rem;
-  margin-top: 0.9rem;
+  margin-top: 0;
   font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
@@ -1036,6 +1061,123 @@ body.is-task-busy .cat-chip {
 .file-summary .file-summary-clear:hover {
   color: var(--danger);
   background: var(--danger-soft);
+}
+
+/* 按关键词从文件夹上传 */
+.file-keyword-upload {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.file-keyword-label {
+  flex-shrink: 0;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.file-keyword-input {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 280px;
+  height: 34px;
+  padding: 0 0.65rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  outline: none;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+}
+
+.file-keyword-input::placeholder {
+  color: var(--text-muted);
+}
+
+.file-keyword-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.file-keyword-input:focus {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.file-keyword-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.file-keyword-check {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.file-keyword-check input {
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.file-keyword-check input:disabled,
+.file-keyword-check input:disabled + span {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.file-folder-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  height: 34px;
+  padding: 0 0.85rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--transition-normal), background var(--transition-normal), border-color var(--transition-normal);
+}
+
+.file-folder-btn .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.file-folder-btn:hover:not(:disabled) {
+  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--accent-soft);
+}
+
+.file-folder-btn:focus-visible {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.file-folder-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* ============ Workspace ============ */
@@ -1196,6 +1338,54 @@ body.is-task-busy .cat-chip {
   margin-bottom: 0;
 }
 
+.file-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.file-sort-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.file-sort-label {
+  white-space: nowrap;
+}
+
+.file-sort-select {
+  height: 32px;
+  max-width: 8.5rem;
+  padding: 0 0.45rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  outline: none;
+  cursor: pointer;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+}
+
+.file-sort-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.file-sort-select:focus-visible {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.file-sort-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* 预览方式切换：分段控件，明确表达“二选一” */
 .file-view-switch {
   display: inline-flex;
@@ -1249,7 +1439,7 @@ body.is-task-busy .cat-chip {
   max-width: 100%;
   /* 文件多时只在列表内部滚动：卡片不再被撑到几屏高，
      处理结果与「开始处理」都不会被推到很远的下方 */
-  max-height: min(48vh, 560px);
+  max-height: min(62vh, 680px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -1272,12 +1462,16 @@ body.is-task-busy .cat-chip {
   display: none;
 }
 
+/* 列表项：序号 / 缩略图 / 文件名 / 大小 / 页数 / 操作 定宽列对齐，行高与缩略图大小保持不变 */
 .file-item {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px 42px minmax(0, 1fr) 150px 28px;
+  grid-template-areas: "index thumb info meta actions";
   align-items: center;
+  column-gap: 0.65rem;
   min-width: 0;
   max-width: 100%;
-  gap: 0.65rem;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
@@ -1286,27 +1480,52 @@ body.is-task-busy .cat-chip {
   transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
 }
 
+.file-item.has-grip {
+  grid-template-columns: 18px 26px 42px minmax(0, 1fr) 150px 28px;
+  grid-template-areas: "grip index thumb info meta actions";
+}
+
 .file-item:hover {
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
 }
 
-.file-item .file-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
+.file-item .file-index {
+  grid-area: index;
+  justify-self: center;
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.file-item .file-info {
+  grid-area: info;
+  min-width: 0;
+  display: block;
 }
 
 .file-item .file-meta {
+  grid-area: meta;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.4rem;
+  min-width: 0;
   flex-shrink: 0;
 }
 
 .file-item .file-actions {
+  grid-area: actions;
   display: flex;
   align-items: center;
   gap: 0.1rem;
@@ -1315,6 +1534,7 @@ body.is-task-busy .cat-chip {
 
 /* 输入文件内容预览缩略图 */
 .file-item .file-thumb {
+  grid-area: thumb;
   width: 42px;
   height: 42px;
   flex-shrink: 0;
@@ -1349,6 +1569,9 @@ body.is-task-busy .cat-chip {
 
 .file-item .file-pages {
   flex-shrink: 0;
+  box-sizing: border-box;
+  width: 3.4rem;
+  text-align: center;
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--cat-pdf);
@@ -1397,8 +1620,9 @@ body.is-task-busy .cat-chip {
 }
 
 .file-item .file-name {
-  flex: 1;
+  display: block;
   min-width: 0;
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1406,6 +1630,8 @@ body.is-task-busy .cat-chip {
 }
 
 .file-item .file-size {
+  width: 5.5rem;
+  text-align: right;
   color: var(--text-muted);
   font-size: var(--fs-xs);
   flex-shrink: 0;
@@ -1447,6 +1673,81 @@ body.is-task-busy .cat-chip {
   cursor: not-allowed;
 }
 
+/* 列表视图里「移除」默认弱化为淡色图标，悬停或键盘聚焦时再强调 */
+.file-list:not(.is-grid) .file-item .file-btn {
+  color: var(--text-muted);
+  opacity: 0.55;
+  transition: opacity var(--transition-normal), color var(--transition-normal), background var(--transition-normal), border-color var(--transition-normal);
+}
+
+.file-list:not(.is-grid) .file-item:hover .file-btn,
+.file-list:not(.is-grid) .file-item:focus-within .file-btn,
+.file-list:not(.is-grid) .file-item .file-btn:focus-visible,
+.file-list:not(.is-grid) .file-item .file-btn:hover:not(:disabled) {
+  opacity: 1;
+}
+
+/* 拖拽排序：手柄、拖拽中的浮起卡片与落点占位 */
+.file-item .file-grip {
+  grid-area: grip;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 32px;
+  padding: 0;
+  color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
+  transition: color var(--transition-normal);
+}
+
+.file-item .file-grip:hover {
+  color: var(--primary);
+}
+
+.file-item .file-grip .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.file-list.is-grid .file-item .file-grip {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  box-shadow: var(--shadow-sm);
+}
+
+.file-item.dragging {
+  position: fixed;
+  z-index: 1000;
+  margin: 0;
+  box-sizing: border-box;
+  border-color: var(--primary);
+  box-shadow: var(--shadow-md);
+  opacity: 0.95;
+  pointer-events: none;
+}
+
+.file-placeholder {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border: 1px dashed var(--primary);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+body.file-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
 /* 放大版文件缩略图模式：卡片网格，内容与文件名一目了然 */
 .file-list.is-grid {
   display: grid;
@@ -1455,9 +1756,15 @@ body.is-task-busy .cat-chip {
 }
 
 .file-list.is-grid .file-item {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.55rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "thumb thumb"
+    "index info"
+    "meta meta";
+  align-items: center;
+  column-gap: 0.35rem;
+  row-gap: 0.5rem;
   padding: 0.6rem;
 }
 
@@ -1467,11 +1774,12 @@ body.is-task-busy .cat-chip {
   border-radius: var(--radius-md);
 }
 
-.file-list.is-grid .file-info {
-  flex: 0 0 auto;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.3rem;
+.file-list.is-grid .file-index {
+  justify-self: start;
+  align-self: start;
+  width: 22px;
+  height: 22px;
+  font-size: 0.68rem;
 }
 
 .file-list.is-grid .file-name {
@@ -1489,50 +1797,50 @@ body.is-task-busy .cat-chip {
   justify-content: flex-start;
 }
 
-.file-list.is-grid .file-actions {
-  gap: 0.35rem;
-  margin-top: auto;
-  border-top: 1px solid var(--border-color);
-  padding-top: 0.5rem;
+.file-list.is-grid .file-size,
+.file-list.is-grid .file-pages {
+  width: auto;
 }
 
-/* 网格卡片横向排列：排序按钮带文字、等宽铺满，箭头改为左右方向 */
+.file-list.is-grid .file-size {
+  text-align: left;
+}
+
+.file-list.is-grid .file-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  grid-area: auto;
+  gap: 0;
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* 卡片右上角悬浮叉号：仅图标，悬停/聚焦时变红 */
 .file-list.is-grid .file-btn {
-  flex: 1 1 0;
-  min-width: 0;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  padding: 0.42rem 0.2rem;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  gap: 0;
   border: 1px solid var(--border-color);
-  background: var(--bg-surface);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 0.74rem;
-  line-height: 1;
-  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
   transition: color var(--transition-normal), background var(--transition-normal), border-color var(--transition-normal);
 }
 
 .file-list.is-grid .file-btn-label {
-  display: inline;
+  display: none;
 }
 
-.file-list.is-grid .file-btn[data-act="up"] .icon,
-.file-list.is-grid .file-btn[data-act="down"] .icon {
-  transform: rotate(-90deg);
-}
-
-.file-list.is-grid .file-item .file-btn:hover:not(:disabled) {
-  color: var(--primary);
-  border-color: var(--primary);
-  background: var(--accent-soft);
-}
-
-.file-list.is-grid .file-item .file-btn[data-act="rm"]:hover:not(:disabled) {
+.file-list.is-grid .file-item .file-btn:hover:not(:disabled),
+.file-list.is-grid .file-item .file-btn:focus-visible {
   color: var(--danger);
   border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-surface));
 }
 
 /* Options form */
@@ -2637,9 +2945,6 @@ body.quick-dragging {
   .file-list.is-grid {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
-  .file-list.is-grid .file-item {
-    display: flex;
-  }
   .file-list.is-grid .file-thumb {
     height: 160px;
   }
@@ -2656,23 +2961,61 @@ body.quick-dragging {
   .file-summary {
     min-width: 0;
   }
+  .file-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  .file-toolbar .dropzone.is-compact {
+    flex: 0 0 auto;
+  }
   .file-summary {
+    justify-content: flex-start;
     flex-wrap: wrap;
     row-gap: 0.25rem;
   }
   .file-summary .file-summary-clear {
     margin-left: 0;
   }
+  .file-keyword-upload {
+    margin-top: 0.5rem;
+    gap: 0.4rem;
+  }
+  .file-keyword-input,
+  .file-folder-btn {
+    height: 40px;
+  }
+  .file-keyword-input {
+    flex: 1 1 140px;
+    max-width: none;
+  }
+  .file-sort-label {
+    display: none;
+  }
+  .file-sort-select {
+    height: 36px;
+    max-width: 7.5rem;
+  }
   /* 列表模式改为两行：第一行名称，第二行元信息与操作，避免把整页撑宽。 */
   .file-list:not(.is-grid) .file-item {
     display: grid;
-    grid-template-columns: 42px minmax(0, 1fr);
+    grid-template-columns: 42px minmax(0, 1fr) auto;
     grid-template-areas:
-      "thumb info"
-      "thumb actions";
+      "thumb info actions"
+      "thumb meta actions";
     align-items: center;
     gap: 0.25rem 0.6rem;
     padding: 0.55rem 0.6rem;
+  }
+  .file-list:not(.is-grid) .file-item.has-grip {
+    grid-template-columns: 18px 42px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "grip thumb info actions"
+      "grip thumb meta actions";
+  }
+  .file-list:not(.is-grid) .file-grip {
+    grid-area: grip;
+    align-self: center;
   }
   .file-list:not(.is-grid) .file-thumb {
     grid-area: thumb;
@@ -2684,6 +3027,10 @@ body.quick-dragging {
     align-items: flex-start;
     gap: 0.1rem;
     min-width: 0;
+  }
+  .file-list:not(.is-grid) .file-meta {
+    grid-area: meta;
+    justify-content: flex-start;
   }
   .file-list:not(.is-grid) .file-name {
     display: -webkit-box;
@@ -2701,6 +3048,10 @@ body.quick-dragging {
   .file-item .file-btn {
     width: 40px;
     height: 40px;
+  }
+  .file-list.is-grid .file-btn {
+    width: 34px;
+    height: 34px;
   }
   .file-item .file-btn .icon {
     width: 17px !important;

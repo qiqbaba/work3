@@ -5624,7 +5624,7 @@
     return { text: ctx.get('customOrder') || '', mode, source: null, warning: '' };
   }
   /* ============================================================
-     5. 工具注册表（79 项办公常用功能）
+     5. 工具注册表（80 项办公常用功能）
      ============================================================ */
   const TOOLS = [
     /* ---------- PDF 处理 ---------- */
@@ -5644,6 +5644,50 @@
         }
         const bytes = await out.save();
         return [{ name: 'PDF合并结果.pdf', blob: bytesToBlob(bytes, 'application/pdf') }];
+      }
+    },
+    {
+      id: 'pdf-img-merge', name: 'PDF、图片合并', cat: 'pdf', icon: 'img2pdf', minFiles: 2, accept: '.pdf,' + IMAGE_ACCEPT,
+      acceptHint: 'PDF、JPG / PNG / APNG / WebP / GIF / BMP / TIFF / SVG 等图片',
+      desc: '将多个 PDF 与图片按顺序合并为一个 PDF，支持两种格式混合选择并拖拽排序。',
+      keywords: 'PDF合并 图片合并 图片转PDF 混合合并 merge img jpg png 合成 拼接',
+      options: [
+        { key: 'size', type: 'select', label: '图片页面尺寸', def: 'a4', choices: [['a4', 'A4（自动横竖，图片自适应居中）'], ['fit', '与图片同尺寸']] },
+        { key: 'margin', type: 'number', label: '图片页边距 (pt)', def: 24, min: 0, max: 150 },
+      ],
+      async run(ctx) {
+        const out = await PDFLib.PDFDocument.create();
+        const useA4 = ctx.get('size') !== 'fit';
+        const margin = Math.max(0, parseFloat(ctx.get('margin')) || 0);
+        const A4 = [595.28, 841.89];
+        let metadataCopied = false;
+        for (let i = 0; i < ctx.files.length; i++) {
+          ctx.progress(i, ctx.files.length, `正在合并第 ${i + 1}/${ctx.files.length} 个文件…`);
+          const file = ctx.files[i];
+          const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+          if (isPdf) {
+            const src = await loadPdfDoc(file);
+            if (!metadataCopied) {
+              copyDocumentMetadata(out, src);
+              metadataCopied = true;
+            }
+            const pages = await out.copyPages(src, src.getPageIndices());
+            pages.forEach(p => out.addPage(p));
+          } else {
+            const img = await embedImageFile(out, file);
+            const iw = img.width, ih = img.height;
+            // 横图配横向页、竖图（含正方形）配纵向页，避免图片被大量留白挤小。
+            const landscape = useA4 && iw > ih;
+            const pw = useA4 ? (landscape ? A4[1] : A4[0]) : iw + margin * 2;
+            const ph = useA4 ? (landscape ? A4[0] : A4[1]) : ih + margin * 2;
+            const page = out.addPage([pw, ph]);
+            const availW = pw - margin * 2, availH = ph - margin * 2;
+            const s = Math.min(availW / iw, availH / ih);
+            const w = iw * s, h = ih * s;
+            page.drawImage(img, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
+          }
+        }
+        return [{ name: 'PDF图片合并结果.pdf', blob: bytesToBlob(await out.save(), 'application/pdf') }];
       }
     },
     {
@@ -9230,7 +9274,7 @@ ${rows}</body></html>`;
      ============================================================ */
   const TOOL_ORDER = [
     // 1. 合并拆分与页面管理
-    'pdf-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder',
+    'pdf-merge', 'pdf-img-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder',
     'pdf-rotate', 'pdf-crop', 'pdf-page-size', 'pdf-spread',
     'pdf-nup', 'pdf-booklet', 'pdf-longpage', 'pdf-overlay',
     'pdf-autorotate', 'pdf-blank',
@@ -9271,7 +9315,7 @@ ${rows}</body></html>`;
   const TOOL_CLUSTERS = [
     {
       title: '合并与页面管理',
-      ids: ['pdf-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder', 'pdf-rotate', 'pdf-crop',
+      ids: ['pdf-merge', 'pdf-img-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder', 'pdf-rotate', 'pdf-crop',
         'pdf-page-size', 'pdf-spread', 'pdf-nup', 'pdf-booklet', 'pdf-longpage', 'pdf-overlay',
         'pdf-autorotate', 'pdf-blank'],
     },
@@ -9315,6 +9359,7 @@ ${rows}</body></html>`;
      TOOLS[].desc（title / aria-label / 工作区头部 / 搜索索引）。
      与 options[].hint 无关，集中在此便于审阅，值控制在窄屏一行内。 */
   const TOOL_HINTS = {
+    'pdf-img-merge': 'PDF 与图片混合排序',
     'pdf-longpage': '输出仍是一页 PDF',
     'pdf-longimg': '输出一张长图片',
     'pdf-meta': '查看或修改标题、作者',
@@ -9365,6 +9410,7 @@ ${rows}</body></html>`;
     cat: 'all',
     keyword: '',
     fileView: loadFileViewMode(),
+    fileSort: 'upload',  // 上传顺序（可拖拽）；其余值见 FILE_SORT_KEYS
     options: {},          // 当前表单值镜像，避免只能从 DOM 反查状态
     optionSchema: [],     // 当前工具的表单定义（schema 驱动）
     controller: null,     // 正在运行任务的 AbortController
@@ -9388,12 +9434,17 @@ ${rows}</body></html>`;
   const wsDesc = $('wsDesc');
   const wsDropzone = $('wsDropzone');
   const wsFileInput = $('wsFileInput');
+  const wsKeywordInput = $('wsKeywordInput');
+  const wsRecurseSub = $('wsRecurseSub');
+  const wsFolderBtn = $('wsFolderBtn');
+  const wsFolderInput = $('wsFolderInput');
   const wsDropzoneText = $('wsDropzoneText');
   const wsDropzoneHint = $('wsDropzoneHint');
   const wsFileSummary = $('wsFileSummary');
   const wsFileList = $('wsFileList');
   const fileViewListBtn = $('fileViewListBtn');
   const fileViewGridBtn = $('fileViewGridBtn');
+  const wsSortSelect = $('wsSortSelect');
   const wsCols = $('wsCols');
   const wsOptions = $('wsOptions');
   const wsRunBtn = $('wsRunBtn');
@@ -10090,6 +10141,7 @@ ${rows}</body></html>`;
     if (!sameTool) {
       state.files.forEach(f => releasePreview(f));
       state.files = [];
+      state.fileSort = 'upload';
     }
     clearResults();
     homeView.hidden = true;
@@ -10106,10 +10158,10 @@ ${rows}</body></html>`;
     const maxFiles = tool.single ? 1 : (Number(tool.maxFiles) || Infinity);
     wsFileInput.multiple = maxFiles > 1;
     wsFileInput.setAttribute('accept', tool.accept || '*');
-    const acceptHint = String(tool.accept || '').indexOf('image/*') === 0
+    const acceptHint = tool.acceptHint || (String(tool.accept || '').indexOf('image/*') === 0
       ? IMAGE_FORMAT_LABEL + ' 等常见图片格式'
-      : (tool.accept || '任意文件');
-    wsDropzoneHint.textContent = `支持：${acceptHint}${tool.minFiles > 1 ? ` · 至少 ${tool.minFiles} 个文件，可调整顺序` : ''}${Number.isFinite(maxFiles) && maxFiles > 1 ? ` · 最多 ${maxFiles} 个文件` : ''}`;
+      : (tool.accept || '任意文件'));
+    wsDropzoneHint.textContent = `支持：${acceptHint}${tool.minFiles > 1 ? ` · 至少 ${tool.minFiles} 个文件，可拖拽调整顺序` : ''}${Number.isFinite(maxFiles) && maxFiles > 1 ? ` · 最多 ${maxFiles} 个文件` : ''}`;
 
     renderFileList();
     renderOptions(tool.options || []);
@@ -10270,7 +10322,7 @@ ${rows}</body></html>`;
   function syncTaskLock() {
     const busy = state.busy;
     document.body.classList.toggle('is-task-busy', busy);
-    [wsBackBtn, wsFileInput, toolSearch, fileViewListBtn, fileViewGridBtn, searchClearBtn].forEach(node => {
+    [wsBackBtn, wsFileInput, wsKeywordInput, wsRecurseSub, wsFolderBtn, wsFolderInput, wsSortSelect, toolSearch, fileViewListBtn, fileViewGridBtn, searchClearBtn].forEach(node => {
       if (node) node.disabled = busy;
     });
     if (wsDropzone) {
@@ -10351,15 +10403,17 @@ ${rows}</body></html>`;
     const isGrid = state.fileView === 'grid';
     wsFileList.classList.toggle('is-grid', isGrid);
     wsCols.classList.toggle('is-empty', state.files.length === 0);
-    // 网格卡片按从左到右排列，排序按钮改用「前移/后移」语义与左右箭头
-    const upLabel = isGrid ? '前移' : '上移';
-    const downLabel = isGrid ? '后移' : '下移';
-    const last = state.files.length - 1;
+    const canDrag = !state.busy && state.files.length > 1 && state.fileSort === 'upload';
+    if (wsSortSelect) wsSortSelect.value = state.fileSort;
     state.files.forEach((f, idx) => {
       const item = document.createElement('div');
-      item.className = 'file-item';
+      item.className = 'file-item' + (canDrag ? ' has-grip' : '');
       item.dataset.index = String(idx);
       item.setAttribute('aria-label', `第 ${idx + 1} 个文件：${f.name}`);
+      if (canDrag) {
+        item.insertAdjacentHTML('beforeend', '<span class="file-grip" aria-hidden="true" title="拖动调整顺序"><svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="7" x2="16" y2="7"></line><line x1="8" y1="12" x2="16" y2="12"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg></span>');
+      }
+      item.insertAdjacentHTML('beforeend', `<span class="file-index" aria-hidden="true">${idx + 1}</span>`);
       const entry = getPreview(f, f.name);
       const thumb = document.createElement('button');
       thumb.type = 'button';
@@ -10370,12 +10424,10 @@ ${rows}</body></html>`;
       item.appendChild(thumb);
       item.insertAdjacentHTML('beforeend', `
         <div class="file-info">
-          <span class="file-name" title="${escapeHtml(f.name)}">${idx + 1}. ${escapeHtml(f.name)}</span>
-          <span class="file-meta"><span class="file-size">${formatBytes(f.size)}</span><span class="file-pages" hidden></span></span>
+          <span class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
         </div>
+        <div class="file-meta"><span class="file-size">${formatBytes(f.size)}</span><span class="file-pages" hidden></span></div>
         <div class="file-actions">
-          <button type="button" class="file-btn" data-act="up" title="${upLabel}" aria-label="${upLabel}第 ${idx + 1} 个文件" ${idx === 0 || state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><polyline points="18 15 12 9 6 15"></polyline></svg><span class="file-btn-label">${upLabel}</span></button>
-          <button type="button" class="file-btn" data-act="down" title="${downLabel}" aria-label="${downLabel}第 ${idx + 1} 个文件" ${idx === last || state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><polyline points="6 9 12 15 18 9"></polyline></svg><span class="file-btn-label">${downLabel}</span></button>
           <button type="button" class="file-btn" data-act="rm" title="移除" aria-label="移除第 ${idx + 1} 个文件" ${state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span class="file-btn-label">移除</span></button>
         </div>`);
       updateFilePreviewMeta(item, entry);
@@ -10396,15 +10448,14 @@ ${rows}</body></html>`;
           else if (kind !== 'other') openPreview(f, f.name);
           return;
         }
-        // 输入集合变化后旧结果已失效，必须与「添加文件 / 全部移除」一样清空，
-        // 否则仍能下载或打包与当前输入不符的产物。
-        let changed = false;
-        if (a === 'rm') { releasePreview(f); state.files.splice(idx, 1); changed = true; }
-        else if (a === 'up' && idx > 0) { [state.files[idx - 1], state.files[idx]] = [state.files[idx], state.files[idx - 1]]; changed = true; }
-        else if (a === 'down' && idx < state.files.length - 1) { [state.files[idx + 1], state.files[idx]] = [state.files[idx], state.files[idx + 1]]; changed = true; }
-        renderFileList();
-        if (changed) clearResults();
+        if (a === 'rm') {
+          releasePreview(f);
+          state.files.splice(idx, 1);
+          renderFileList();
+          clearResults();
+        }
       });
+      if (canDrag) enableFileDrag(item);
       wsFileList.appendChild(item);
     });
     wsFileList.scrollTop = keepScrollTop;
@@ -10420,6 +10471,152 @@ ${rows}</body></html>`;
         || wsFileList.querySelector(`.file-item[data-index="${targetIndex}"] [data-act="preview"]`);
       if (target && !target.disabled) focusView(target);
     }
+  }
+
+  /* 文件列表拖动排序：Pointer Events 同时覆盖鼠标与触摸，
+     拖动中的卡片浮起跟随指针、占位块标示落点，松开后把新顺序写回 state.files。 */
+  const fileSortPlaceholder = document.createElement('div');
+  fileSortPlaceholder.className = 'file-placeholder';
+
+  function fileSortDropTarget(x, y, dragged) {
+    const stack = document.elementsFromPoint
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)];
+    for (const node of stack) {
+      if (!node || !node.closest) continue;
+      const item = node.closest('.file-item');
+      if (item && item !== dragged && wsFileList.contains(item)) return item;
+    }
+    return null;
+  }
+
+  function beginFileDrag(item, event) {
+    const rect = item.getBoundingClientRect();
+    fileSortPlaceholder.style.width = rect.width + 'px';
+    fileSortPlaceholder.style.height = rect.height + 'px';
+    wsFileList.insertBefore(fileSortPlaceholder, item);
+    item.classList.add('dragging');
+    item.style.width = rect.width + 'px';
+    item.style.height = rect.height + 'px';
+    item.style.left = rect.left + 'px';
+    item.style.top = rect.top + 'px';
+    document.body.classList.add('file-dragging');
+    return { left: event.clientX - rect.left, top: event.clientY - rect.top };
+  }
+
+  function moveFileDrag(item, offset, event) {
+    item.style.left = (event.clientX - offset.left) + 'px';
+    item.style.top = (event.clientY - offset.top) + 'px';
+    // 拖到列表上下边缘时自动滚动，长列表里也能把文件拖到更远处。
+    const listRect = wsFileList.getBoundingClientRect();
+    if (wsFileList.scrollHeight > wsFileList.clientHeight
+      && event.clientX >= listRect.left && event.clientX <= listRect.right) {
+      if (event.clientY < listRect.top + 28) wsFileList.scrollTop -= 12;
+      else if (event.clientY > listRect.bottom - 28) wsFileList.scrollTop += 12;
+    }
+    const target = fileSortDropTarget(event.clientX, event.clientY, item);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const isGrid = wsFileList.classList.contains('is-grid');
+    const before = isGrid
+      ? event.clientX < rect.left + rect.width / 2
+      : event.clientY < rect.top + rect.height / 2;
+    if (before) wsFileList.insertBefore(fileSortPlaceholder, target);
+    else wsFileList.insertBefore(fileSortPlaceholder, target.nextSibling);
+  }
+
+  function finishFileDrag(item, commit) {
+    document.body.classList.remove('file-dragging');
+    item.classList.remove('dragging');
+    item.removeAttribute('style');
+    if (commit && fileSortPlaceholder.parentNode) {
+      fileSortPlaceholder.parentNode.insertBefore(item, fileSortPlaceholder);
+    }
+    fileSortPlaceholder.remove();
+    if (commit) {
+      const order = Array.from(wsFileList.querySelectorAll('.file-item')).map(el => Number(el.dataset.index));
+      const next = order.map(i => state.files[i]);
+      const changed = next.length === state.files.length && next.some((f, i) => f !== state.files[i]);
+      if (changed) {
+        // 输入顺序变化后旧结果已失效，必须清空，避免下载到与当前顺序不符的产物。
+        state.files = next;
+        clearResults();
+      }
+    }
+    renderFileList();
+  }
+
+  function enableFileDrag(item) {
+    item.addEventListener('pointerdown', event => {
+      if (state.busy || state.files.length < 2 || state.fileSort !== 'upload') return;
+      if (event.button !== 0 || !event.isPrimary) return;
+      if (event.target.closest('button')) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let offset = null;
+      let moved = false;
+      const onMove = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        if (!moved) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+          moved = true;
+          try { item.setPointerCapture(ev.pointerId); } catch (e) { /* 合成事件下无活动指针 */ }
+          offset = beginFileDrag(item, ev);
+        }
+        ev.preventDefault();
+        moveFileDrag(item, offset, ev);
+      };
+      const onEnd = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onEnd);
+        document.removeEventListener('pointercancel', onEnd);
+        if (moved) finishFileDrag(item, ev.type === 'pointerup');
+      };
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onEnd);
+      document.addEventListener('pointercancel', onEnd);
+    });
+  }
+
+  /* 自定义排序：默认保持上传顺序；选择文件名/大小后立即排序，
+     之后新加入的文件也按当前规则自动排序，此时暂停手动拖拽。 */
+  const FILE_SORT_KEYS = {
+    'name-asc': (a, b) => compareFileNames(a, b),
+    'name-desc': (a, b) => compareFileNames(b, a),
+    'size-asc': (a, b) => (a.size || 0) - (b.size || 0),
+    'size-desc': (a, b) => (b.size || 0) - (a.size || 0),
+  };
+
+  function compareFileNames(a, b) {
+    const an = String((a && a.name) || '');
+    const bn = String((b && b.name) || '');
+    return an.localeCompare(bn, 'zh-Hans-CN', { numeric: true, sensitivity: 'base' })
+      || an.localeCompare(bn, 'zh-Hans-CN', { numeric: true });
+  }
+
+  function applyFileSort() {
+    const cmp = state.fileSort === 'upload' ? null : FILE_SORT_KEYS[state.fileSort];
+    if (!cmp || state.files.length < 2) return false;
+    const before = state.files.slice();
+    const next = before.slice().sort(cmp);
+    const changed = next.some((f, i) => f !== before[i]);
+    if (changed) state.files = next;
+    return changed;
+  }
+
+  if (wsSortSelect) {
+    wsSortSelect.addEventListener('change', () => {
+      if (state.busy) {
+        wsSortSelect.value = state.fileSort;
+        return;
+      }
+      const val = wsSortSelect.value;
+      state.fileSort = val === 'upload' || FILE_SORT_KEYS[val] ? val : 'upload';
+      const changed = applyFileSort();
+      if (changed) clearResults();
+      renderFileList();
+    });
   }
 
   // 两种文件预览显示方式：紧凑列表 / 放大缩略图（记忆用户选择）
@@ -10717,6 +10914,7 @@ ${rows}</body></html>`;
       added = accepted.length;
     }
     if (added) {
+      applyFileSort();
       renderFileList();
       clearResults();
     }
@@ -10760,6 +10958,63 @@ ${rows}</body></html>`;
   wsFileInput.addEventListener('change', e => {
     if (e.target.files && e.target.files.length) addFiles(e.target.files);
     e.target.value = '';
+  });
+
+  /* 目录选择（webkitdirectory）会递归返回子文件夹中的文件，
+     这里只保留所选文件夹顶层的文件：相对路径应为「所选文件夹/文件名」两段。 */
+  function isTopLevelOfSelectedFolder(file) {
+    const rel = String((file && file.webkitRelativePath) || '').replace(/\\/g, '/');
+    if (!rel) return true; // 非目录来源（无相对路径）不受层级限制
+    return rel.split('/').filter(Boolean).length === 2;
+  }
+
+  /* 按文件名关键词筛选所选文件夹中的文件（大小写不敏感，仅匹配文件名本身）；
+     未勾选「递归子文件夹」时只保留所选文件夹顶层的文件。 */
+  function filesMatchingKeyword(fileList, keyword, recursive) {
+    const needle = String(keyword || '').trim().toLowerCase();
+    if (!needle) return [];
+    return Array.from(fileList || []).filter(f =>
+      f && f.name && f.name.toLowerCase().includes(needle) &&
+      (recursive || isTopLevelOfSelectedFolder(f))
+    );
+  }
+
+  function openFolderPickerByKeyword() {
+    if (state.busy) {
+      showToast('任务处理中，不能修改文件列表。', 'warn');
+      return;
+    }
+    const keyword = wsKeywordInput.value.trim();
+    if (!keyword) {
+      showToast('请先输入文件名关键词。', 'warn');
+      wsKeywordInput.focus();
+      return;
+    }
+    if (!canOpenFilePicker()) return;
+    wsFolderInput.click();
+  }
+
+  wsFolderBtn.addEventListener('click', openFolderPickerByKeyword);
+  wsKeywordInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      openFolderPickerByKeyword();
+    }
+  });
+  wsFolderInput.addEventListener('change', e => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!picked.length) {
+      showToast('所选文件夹中没有可上传的文件。', 'warn');
+      return;
+    }
+    const keyword = wsKeywordInput.value.trim();
+    const matched = filesMatchingKeyword(picked, keyword, !!(wsRecurseSub && wsRecurseSub.checked));
+    if (!matched.length) {
+      showToast(`所选文件夹中没有文件名包含「${keyword}」的文件。`, 'warn');
+      return;
+    }
+    addFiles(matched);
   });
 
   /* ============================================================

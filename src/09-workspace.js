@@ -149,6 +149,7 @@
     if (!sameTool) {
       state.files.forEach(f => releasePreview(f));
       state.files = [];
+      state.fileSort = 'upload';
     }
     clearResults();
     homeView.hidden = true;
@@ -165,10 +166,10 @@
     const maxFiles = tool.single ? 1 : (Number(tool.maxFiles) || Infinity);
     wsFileInput.multiple = maxFiles > 1;
     wsFileInput.setAttribute('accept', tool.accept || '*');
-    const acceptHint = String(tool.accept || '').indexOf('image/*') === 0
+    const acceptHint = tool.acceptHint || (String(tool.accept || '').indexOf('image/*') === 0
       ? IMAGE_FORMAT_LABEL + ' 等常见图片格式'
-      : (tool.accept || '任意文件');
-    wsDropzoneHint.textContent = `支持：${acceptHint}${tool.minFiles > 1 ? ` · 至少 ${tool.minFiles} 个文件，可调整顺序` : ''}${Number.isFinite(maxFiles) && maxFiles > 1 ? ` · 最多 ${maxFiles} 个文件` : ''}`;
+      : (tool.accept || '任意文件'));
+    wsDropzoneHint.textContent = `支持：${acceptHint}${tool.minFiles > 1 ? ` · 至少 ${tool.minFiles} 个文件，可拖拽调整顺序` : ''}${Number.isFinite(maxFiles) && maxFiles > 1 ? ` · 最多 ${maxFiles} 个文件` : ''}`;
 
     renderFileList();
     renderOptions(tool.options || []);
@@ -329,7 +330,7 @@
   function syncTaskLock() {
     const busy = state.busy;
     document.body.classList.toggle('is-task-busy', busy);
-    [wsBackBtn, wsFileInput, toolSearch, fileViewListBtn, fileViewGridBtn, searchClearBtn].forEach(node => {
+    [wsBackBtn, wsFileInput, wsKeywordInput, wsRecurseSub, wsFolderBtn, wsFolderInput, wsSortSelect, toolSearch, fileViewListBtn, fileViewGridBtn, searchClearBtn].forEach(node => {
       if (node) node.disabled = busy;
     });
     if (wsDropzone) {
@@ -410,15 +411,17 @@
     const isGrid = state.fileView === 'grid';
     wsFileList.classList.toggle('is-grid', isGrid);
     wsCols.classList.toggle('is-empty', state.files.length === 0);
-    // 网格卡片按从左到右排列，排序按钮改用「前移/后移」语义与左右箭头
-    const upLabel = isGrid ? '前移' : '上移';
-    const downLabel = isGrid ? '后移' : '下移';
-    const last = state.files.length - 1;
+    const canDrag = !state.busy && state.files.length > 1 && state.fileSort === 'upload';
+    if (wsSortSelect) wsSortSelect.value = state.fileSort;
     state.files.forEach((f, idx) => {
       const item = document.createElement('div');
-      item.className = 'file-item';
+      item.className = 'file-item' + (canDrag ? ' has-grip' : '');
       item.dataset.index = String(idx);
       item.setAttribute('aria-label', `第 ${idx + 1} 个文件：${f.name}`);
+      if (canDrag) {
+        item.insertAdjacentHTML('beforeend', '<span class="file-grip" aria-hidden="true" title="拖动调整顺序"><svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="7" x2="16" y2="7"></line><line x1="8" y1="12" x2="16" y2="12"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg></span>');
+      }
+      item.insertAdjacentHTML('beforeend', `<span class="file-index" aria-hidden="true">${idx + 1}</span>`);
       const entry = getPreview(f, f.name);
       const thumb = document.createElement('button');
       thumb.type = 'button';
@@ -429,12 +432,10 @@
       item.appendChild(thumb);
       item.insertAdjacentHTML('beforeend', `
         <div class="file-info">
-          <span class="file-name" title="${escapeHtml(f.name)}">${idx + 1}. ${escapeHtml(f.name)}</span>
-          <span class="file-meta"><span class="file-size">${formatBytes(f.size)}</span><span class="file-pages" hidden></span></span>
+          <span class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
         </div>
+        <div class="file-meta"><span class="file-size">${formatBytes(f.size)}</span><span class="file-pages" hidden></span></div>
         <div class="file-actions">
-          <button type="button" class="file-btn" data-act="up" title="${upLabel}" aria-label="${upLabel}第 ${idx + 1} 个文件" ${idx === 0 || state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><polyline points="18 15 12 9 6 15"></polyline></svg><span class="file-btn-label">${upLabel}</span></button>
-          <button type="button" class="file-btn" data-act="down" title="${downLabel}" aria-label="${downLabel}第 ${idx + 1} 个文件" ${idx === last || state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><polyline points="6 9 12 15 18 9"></polyline></svg><span class="file-btn-label">${downLabel}</span></button>
           <button type="button" class="file-btn" data-act="rm" title="移除" aria-label="移除第 ${idx + 1} 个文件" ${state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span class="file-btn-label">移除</span></button>
         </div>`);
       updateFilePreviewMeta(item, entry);
@@ -455,15 +456,14 @@
           else if (kind !== 'other') openPreview(f, f.name);
           return;
         }
-        // 输入集合变化后旧结果已失效，必须与「添加文件 / 全部移除」一样清空，
-        // 否则仍能下载或打包与当前输入不符的产物。
-        let changed = false;
-        if (a === 'rm') { releasePreview(f); state.files.splice(idx, 1); changed = true; }
-        else if (a === 'up' && idx > 0) { [state.files[idx - 1], state.files[idx]] = [state.files[idx], state.files[idx - 1]]; changed = true; }
-        else if (a === 'down' && idx < state.files.length - 1) { [state.files[idx + 1], state.files[idx]] = [state.files[idx], state.files[idx + 1]]; changed = true; }
-        renderFileList();
-        if (changed) clearResults();
+        if (a === 'rm') {
+          releasePreview(f);
+          state.files.splice(idx, 1);
+          renderFileList();
+          clearResults();
+        }
       });
+      if (canDrag) enableFileDrag(item);
       wsFileList.appendChild(item);
     });
     wsFileList.scrollTop = keepScrollTop;
@@ -479,6 +479,152 @@
         || wsFileList.querySelector(`.file-item[data-index="${targetIndex}"] [data-act="preview"]`);
       if (target && !target.disabled) focusView(target);
     }
+  }
+
+  /* 文件列表拖动排序：Pointer Events 同时覆盖鼠标与触摸，
+     拖动中的卡片浮起跟随指针、占位块标示落点，松开后把新顺序写回 state.files。 */
+  const fileSortPlaceholder = document.createElement('div');
+  fileSortPlaceholder.className = 'file-placeholder';
+
+  function fileSortDropTarget(x, y, dragged) {
+    const stack = document.elementsFromPoint
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)];
+    for (const node of stack) {
+      if (!node || !node.closest) continue;
+      const item = node.closest('.file-item');
+      if (item && item !== dragged && wsFileList.contains(item)) return item;
+    }
+    return null;
+  }
+
+  function beginFileDrag(item, event) {
+    const rect = item.getBoundingClientRect();
+    fileSortPlaceholder.style.width = rect.width + 'px';
+    fileSortPlaceholder.style.height = rect.height + 'px';
+    wsFileList.insertBefore(fileSortPlaceholder, item);
+    item.classList.add('dragging');
+    item.style.width = rect.width + 'px';
+    item.style.height = rect.height + 'px';
+    item.style.left = rect.left + 'px';
+    item.style.top = rect.top + 'px';
+    document.body.classList.add('file-dragging');
+    return { left: event.clientX - rect.left, top: event.clientY - rect.top };
+  }
+
+  function moveFileDrag(item, offset, event) {
+    item.style.left = (event.clientX - offset.left) + 'px';
+    item.style.top = (event.clientY - offset.top) + 'px';
+    // 拖到列表上下边缘时自动滚动，长列表里也能把文件拖到更远处。
+    const listRect = wsFileList.getBoundingClientRect();
+    if (wsFileList.scrollHeight > wsFileList.clientHeight
+      && event.clientX >= listRect.left && event.clientX <= listRect.right) {
+      if (event.clientY < listRect.top + 28) wsFileList.scrollTop -= 12;
+      else if (event.clientY > listRect.bottom - 28) wsFileList.scrollTop += 12;
+    }
+    const target = fileSortDropTarget(event.clientX, event.clientY, item);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const isGrid = wsFileList.classList.contains('is-grid');
+    const before = isGrid
+      ? event.clientX < rect.left + rect.width / 2
+      : event.clientY < rect.top + rect.height / 2;
+    if (before) wsFileList.insertBefore(fileSortPlaceholder, target);
+    else wsFileList.insertBefore(fileSortPlaceholder, target.nextSibling);
+  }
+
+  function finishFileDrag(item, commit) {
+    document.body.classList.remove('file-dragging');
+    item.classList.remove('dragging');
+    item.removeAttribute('style');
+    if (commit && fileSortPlaceholder.parentNode) {
+      fileSortPlaceholder.parentNode.insertBefore(item, fileSortPlaceholder);
+    }
+    fileSortPlaceholder.remove();
+    if (commit) {
+      const order = Array.from(wsFileList.querySelectorAll('.file-item')).map(el => Number(el.dataset.index));
+      const next = order.map(i => state.files[i]);
+      const changed = next.length === state.files.length && next.some((f, i) => f !== state.files[i]);
+      if (changed) {
+        // 输入顺序变化后旧结果已失效，必须清空，避免下载到与当前顺序不符的产物。
+        state.files = next;
+        clearResults();
+      }
+    }
+    renderFileList();
+  }
+
+  function enableFileDrag(item) {
+    item.addEventListener('pointerdown', event => {
+      if (state.busy || state.files.length < 2 || state.fileSort !== 'upload') return;
+      if (event.button !== 0 || !event.isPrimary) return;
+      if (event.target.closest('button')) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let offset = null;
+      let moved = false;
+      const onMove = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        if (!moved) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+          moved = true;
+          try { item.setPointerCapture(ev.pointerId); } catch (e) { /* 合成事件下无活动指针 */ }
+          offset = beginFileDrag(item, ev);
+        }
+        ev.preventDefault();
+        moveFileDrag(item, offset, ev);
+      };
+      const onEnd = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onEnd);
+        document.removeEventListener('pointercancel', onEnd);
+        if (moved) finishFileDrag(item, ev.type === 'pointerup');
+      };
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onEnd);
+      document.addEventListener('pointercancel', onEnd);
+    });
+  }
+
+  /* 自定义排序：默认保持上传顺序；选择文件名/大小后立即排序，
+     之后新加入的文件也按当前规则自动排序，此时暂停手动拖拽。 */
+  const FILE_SORT_KEYS = {
+    'name-asc': (a, b) => compareFileNames(a, b),
+    'name-desc': (a, b) => compareFileNames(b, a),
+    'size-asc': (a, b) => (a.size || 0) - (b.size || 0),
+    'size-desc': (a, b) => (b.size || 0) - (a.size || 0),
+  };
+
+  function compareFileNames(a, b) {
+    const an = String((a && a.name) || '');
+    const bn = String((b && b.name) || '');
+    return an.localeCompare(bn, 'zh-Hans-CN', { numeric: true, sensitivity: 'base' })
+      || an.localeCompare(bn, 'zh-Hans-CN', { numeric: true });
+  }
+
+  function applyFileSort() {
+    const cmp = state.fileSort === 'upload' ? null : FILE_SORT_KEYS[state.fileSort];
+    if (!cmp || state.files.length < 2) return false;
+    const before = state.files.slice();
+    const next = before.slice().sort(cmp);
+    const changed = next.some((f, i) => f !== before[i]);
+    if (changed) state.files = next;
+    return changed;
+  }
+
+  if (wsSortSelect) {
+    wsSortSelect.addEventListener('change', () => {
+      if (state.busy) {
+        wsSortSelect.value = state.fileSort;
+        return;
+      }
+      const val = wsSortSelect.value;
+      state.fileSort = val === 'upload' || FILE_SORT_KEYS[val] ? val : 'upload';
+      const changed = applyFileSort();
+      if (changed) clearResults();
+      renderFileList();
+    });
   }
 
   // 两种文件预览显示方式：紧凑列表 / 放大缩略图（记忆用户选择）

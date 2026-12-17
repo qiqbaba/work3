@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>办公文件工具箱 - 离线 PDF 与图片处理</title>
   <link rel="icon" href="data:,">
-  <meta name="description" content="纯本地离线运行的办公文件工具箱：PDF 合并拆分、水印页码、压缩转换、安全净化、文档对比、图片处理等 79 项常用功能，并提供票据工作台，零文件上传保障隐私。">
+  <meta name="description" content="纯本地离线运行的办公文件工具箱：PDF 合并拆分、水印页码、压缩转换、安全净化、文档对比、图片处理等 80 项常用功能，并提供票据工作台，零文件上传保障隐私。">
   <script>
     (function () {
       try {
@@ -1025,12 +1025,37 @@ body.is-task-busy .cat-chip {
   opacity: 0.55;
 }
 
+/* 文件工具栏：已有文件时「继续添加」收成小按钮，与汇总信息排成一行 */
+.file-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.file-toolbar .dropzone {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.file-toolbar .dropzone.is-compact {
+  flex: 0 0 auto;
+  padding: 0.42rem 0.8rem;
+  gap: 0.35rem;
+}
+
+.file-toolbar .dropzone.is-compact .dropzone-text {
+  font-size: var(--fs-sm);
+}
+
 /* 文件汇总行：数量 / 总大小 / 清空 */
 .file-summary {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 auto;
   gap: 0.6rem;
-  margin-top: 0.9rem;
+  margin-top: 0;
   font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
@@ -1054,6 +1079,123 @@ body.is-task-busy .cat-chip {
 .file-summary .file-summary-clear:hover {
   color: var(--danger);
   background: var(--danger-soft);
+}
+
+/* 按关键词从文件夹上传 */
+.file-keyword-upload {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.file-keyword-label {
+  flex-shrink: 0;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.file-keyword-input {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 280px;
+  height: 34px;
+  padding: 0 0.65rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  outline: none;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+}
+
+.file-keyword-input::placeholder {
+  color: var(--text-muted);
+}
+
+.file-keyword-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.file-keyword-input:focus {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.file-keyword-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.file-keyword-check {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.file-keyword-check input {
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.file-keyword-check input:disabled,
+.file-keyword-check input:disabled + span {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.file-folder-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  height: 34px;
+  padding: 0 0.85rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--transition-normal), background var(--transition-normal), border-color var(--transition-normal);
+}
+
+.file-folder-btn .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.file-folder-btn:hover:not(:disabled) {
+  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--accent-soft);
+}
+
+.file-folder-btn:focus-visible {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+
+.file-folder-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* ============ Workspace ============ */
@@ -1214,6 +1356,54 @@ body.is-task-busy .cat-chip {
   margin-bottom: 0;
 }
 
+.file-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.file-sort-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.file-sort-label {
+  white-space: nowrap;
+}
+
+.file-sort-select {
+  height: 32px;
+  max-width: 8.5rem;
+  padding: 0 0.45rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  outline: none;
+  cursor: pointer;
+  transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+}
+
+.file-sort-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.file-sort-select:focus-visible {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.file-sort-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* 预览方式切换：分段控件，明确表达“二选一” */
 .file-view-switch {
   display: inline-flex;
@@ -1267,7 +1457,7 @@ body.is-task-busy .cat-chip {
   max-width: 100%;
   /* 文件多时只在列表内部滚动：卡片不再被撑到几屏高，
      处理结果与「开始处理」都不会被推到很远的下方 */
-  max-height: min(48vh, 560px);
+  max-height: min(62vh, 680px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -1290,12 +1480,16 @@ body.is-task-busy .cat-chip {
   display: none;
 }
 
+/* 列表项：序号 / 缩略图 / 文件名 / 大小 / 页数 / 操作 定宽列对齐，行高与缩略图大小保持不变 */
 .file-item {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px 42px minmax(0, 1fr) 150px 28px;
+  grid-template-areas: "index thumb info meta actions";
   align-items: center;
+  column-gap: 0.65rem;
   min-width: 0;
   max-width: 100%;
-  gap: 0.65rem;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
@@ -1304,27 +1498,52 @@ body.is-task-busy .cat-chip {
   transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
 }
 
+.file-item.has-grip {
+  grid-template-columns: 18px 26px 42px minmax(0, 1fr) 150px 28px;
+  grid-template-areas: "grip index thumb info meta actions";
+}
+
 .file-item:hover {
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
 }
 
-.file-item .file-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
+.file-item .file-index {
+  grid-area: index;
+  justify-self: center;
+  display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.file-item .file-info {
+  grid-area: info;
+  min-width: 0;
+  display: block;
 }
 
 .file-item .file-meta {
+  grid-area: meta;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.4rem;
+  min-width: 0;
   flex-shrink: 0;
 }
 
 .file-item .file-actions {
+  grid-area: actions;
   display: flex;
   align-items: center;
   gap: 0.1rem;
@@ -1333,6 +1552,7 @@ body.is-task-busy .cat-chip {
 
 /* 输入文件内容预览缩略图 */
 .file-item .file-thumb {
+  grid-area: thumb;
   width: 42px;
   height: 42px;
   flex-shrink: 0;
@@ -1367,6 +1587,9 @@ body.is-task-busy .cat-chip {
 
 .file-item .file-pages {
   flex-shrink: 0;
+  box-sizing: border-box;
+  width: 3.4rem;
+  text-align: center;
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--cat-pdf);
@@ -1415,8 +1638,9 @@ body.is-task-busy .cat-chip {
 }
 
 .file-item .file-name {
-  flex: 1;
+  display: block;
   min-width: 0;
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1424,6 +1648,8 @@ body.is-task-busy .cat-chip {
 }
 
 .file-item .file-size {
+  width: 5.5rem;
+  text-align: right;
   color: var(--text-muted);
   font-size: var(--fs-xs);
   flex-shrink: 0;
@@ -1465,6 +1691,81 @@ body.is-task-busy .cat-chip {
   cursor: not-allowed;
 }
 
+/* 列表视图里「移除」默认弱化为淡色图标，悬停或键盘聚焦时再强调 */
+.file-list:not(.is-grid) .file-item .file-btn {
+  color: var(--text-muted);
+  opacity: 0.55;
+  transition: opacity var(--transition-normal), color var(--transition-normal), background var(--transition-normal), border-color var(--transition-normal);
+}
+
+.file-list:not(.is-grid) .file-item:hover .file-btn,
+.file-list:not(.is-grid) .file-item:focus-within .file-btn,
+.file-list:not(.is-grid) .file-item .file-btn:focus-visible,
+.file-list:not(.is-grid) .file-item .file-btn:hover:not(:disabled) {
+  opacity: 1;
+}
+
+/* 拖拽排序：手柄、拖拽中的浮起卡片与落点占位 */
+.file-item .file-grip {
+  grid-area: grip;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 32px;
+  padding: 0;
+  color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
+  transition: color var(--transition-normal);
+}
+
+.file-item .file-grip:hover {
+  color: var(--primary);
+}
+
+.file-item .file-grip .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.file-list.is-grid .file-item .file-grip {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  box-shadow: var(--shadow-sm);
+}
+
+.file-item.dragging {
+  position: fixed;
+  z-index: 1000;
+  margin: 0;
+  box-sizing: border-box;
+  border-color: var(--primary);
+  box-shadow: var(--shadow-md);
+  opacity: 0.95;
+  pointer-events: none;
+}
+
+.file-placeholder {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border: 1px dashed var(--primary);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+body.file-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
 /* 放大版文件缩略图模式：卡片网格，内容与文件名一目了然 */
 .file-list.is-grid {
   display: grid;
@@ -1473,9 +1774,15 @@ body.is-task-busy .cat-chip {
 }
 
 .file-list.is-grid .file-item {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.55rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "thumb thumb"
+    "index info"
+    "meta meta";
+  align-items: center;
+  column-gap: 0.35rem;
+  row-gap: 0.5rem;
   padding: 0.6rem;
 }
 
@@ -1485,11 +1792,12 @@ body.is-task-busy .cat-chip {
   border-radius: var(--radius-md);
 }
 
-.file-list.is-grid .file-info {
-  flex: 0 0 auto;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.3rem;
+.file-list.is-grid .file-index {
+  justify-self: start;
+  align-self: start;
+  width: 22px;
+  height: 22px;
+  font-size: 0.68rem;
 }
 
 .file-list.is-grid .file-name {
@@ -1507,50 +1815,50 @@ body.is-task-busy .cat-chip {
   justify-content: flex-start;
 }
 
-.file-list.is-grid .file-actions {
-  gap: 0.35rem;
-  margin-top: auto;
-  border-top: 1px solid var(--border-color);
-  padding-top: 0.5rem;
+.file-list.is-grid .file-size,
+.file-list.is-grid .file-pages {
+  width: auto;
 }
 
-/* 网格卡片横向排列：排序按钮带文字、等宽铺满，箭头改为左右方向 */
+.file-list.is-grid .file-size {
+  text-align: left;
+}
+
+.file-list.is-grid .file-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  grid-area: auto;
+  gap: 0;
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* 卡片右上角悬浮叉号：仅图标，悬停/聚焦时变红 */
 .file-list.is-grid .file-btn {
-  flex: 1 1 0;
-  min-width: 0;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  padding: 0.42rem 0.2rem;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  gap: 0;
   border: 1px solid var(--border-color);
-  background: var(--bg-surface);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 0.74rem;
-  line-height: 1;
-  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
   transition: color var(--transition-normal), background var(--transition-normal), border-color var(--transition-normal);
 }
 
 .file-list.is-grid .file-btn-label {
-  display: inline;
+  display: none;
 }
 
-.file-list.is-grid .file-btn[data-act="up"] .icon,
-.file-list.is-grid .file-btn[data-act="down"] .icon {
-  transform: rotate(-90deg);
-}
-
-.file-list.is-grid .file-item .file-btn:hover:not(:disabled) {
-  color: var(--primary);
-  border-color: var(--primary);
-  background: var(--accent-soft);
-}
-
-.file-list.is-grid .file-item .file-btn[data-act="rm"]:hover:not(:disabled) {
+.file-list.is-grid .file-item .file-btn:hover:not(:disabled),
+.file-list.is-grid .file-item .file-btn:focus-visible {
   color: var(--danger);
   border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-surface));
 }
 
 /* Options form */
@@ -2655,9 +2963,6 @@ body.quick-dragging {
   .file-list.is-grid {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
-  .file-list.is-grid .file-item {
-    display: flex;
-  }
   .file-list.is-grid .file-thumb {
     height: 160px;
   }
@@ -2674,23 +2979,61 @@ body.quick-dragging {
   .file-summary {
     min-width: 0;
   }
+  .file-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  .file-toolbar .dropzone.is-compact {
+    flex: 0 0 auto;
+  }
   .file-summary {
+    justify-content: flex-start;
     flex-wrap: wrap;
     row-gap: 0.25rem;
   }
   .file-summary .file-summary-clear {
     margin-left: 0;
   }
+  .file-keyword-upload {
+    margin-top: 0.5rem;
+    gap: 0.4rem;
+  }
+  .file-keyword-input,
+  .file-folder-btn {
+    height: 40px;
+  }
+  .file-keyword-input {
+    flex: 1 1 140px;
+    max-width: none;
+  }
+  .file-sort-label {
+    display: none;
+  }
+  .file-sort-select {
+    height: 36px;
+    max-width: 7.5rem;
+  }
   /* 列表模式改为两行：第一行名称，第二行元信息与操作，避免把整页撑宽。 */
   .file-list:not(.is-grid) .file-item {
     display: grid;
-    grid-template-columns: 42px minmax(0, 1fr);
+    grid-template-columns: 42px minmax(0, 1fr) auto;
     grid-template-areas:
-      "thumb info"
-      "thumb actions";
+      "thumb info actions"
+      "thumb meta actions";
     align-items: center;
     gap: 0.25rem 0.6rem;
     padding: 0.55rem 0.6rem;
+  }
+  .file-list:not(.is-grid) .file-item.has-grip {
+    grid-template-columns: 18px 42px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "grip thumb info actions"
+      "grip thumb meta actions";
+  }
+  .file-list:not(.is-grid) .file-grip {
+    grid-area: grip;
+    align-self: center;
   }
   .file-list:not(.is-grid) .file-thumb {
     grid-area: thumb;
@@ -2702,6 +3045,10 @@ body.quick-dragging {
     align-items: flex-start;
     gap: 0.1rem;
     min-width: 0;
+  }
+  .file-list:not(.is-grid) .file-meta {
+    grid-area: meta;
+    justify-content: flex-start;
   }
   .file-list:not(.is-grid) .file-name {
     display: -webkit-box;
@@ -2719,6 +3066,10 @@ body.quick-dragging {
   .file-item .file-btn {
     width: 40px;
     height: 40px;
+  }
+  .file-list.is-grid .file-btn {
+    width: 34px;
+    height: 34px;
   }
   .file-item .file-btn .icon {
     width: 17px !important;
@@ -14574,28 +14925,55 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
             <div class="ws-col-files">
               <div class="ws-col-head">
                 <h3 class="ws-col-title">选择文件</h3>
-                <div class="file-view-switch" role="group" aria-label="文件预览显示方式">
-                  <button type="button" class="file-view-btn active" id="fileViewListBtn" title="紧凑列表" aria-label="紧凑列表" aria-pressed="true">
-                    <svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
-                  </button>
-                  <button type="button" class="file-view-btn" id="fileViewGridBtn" title="放大缩略图" aria-label="放大缩略图" aria-pressed="false">
-                    <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect></svg>
-                  </button>
+                <div class="file-head-tools">
+                  <label class="file-sort-control" for="wsSortSelect">
+                    <span class="file-sort-label">排序</span>
+                    <select class="file-sort-select" id="wsSortSelect" aria-label="文件排序方式" title="按文件名或大小重新排序；选择“默认顺序”可恢复手动拖拽排序">
+                      <option value="upload">默认顺序</option>
+                      <option value="name-asc">文件名升序</option>
+                      <option value="name-desc">文件名降序</option>
+                      <option value="size-asc">大小升序</option>
+                      <option value="size-desc">大小降序</option>
+                    </select>
+                  </label>
+                  <div class="file-view-switch" role="group" aria-label="文件预览显示方式">
+                    <button type="button" class="file-view-btn active" id="fileViewListBtn" title="紧凑列表" aria-label="紧凑列表" aria-pressed="true">
+                      <svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+                    </button>
+                    <button type="button" class="file-view-btn" id="fileViewGridBtn" title="放大缩略图" aria-label="放大缩略图" aria-pressed="false">
+                      <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect></svg>
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div class="dropzone" id="wsDropzone" tabindex="0" role="button" aria-label="选择文件">
-                <input type="file" id="wsFileInput" style="display: none;">
-                <div class="dropzone-icon">
-                  <svg class="icon icon-lg" viewBox="0 0 24 24">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="17 8 12 3 7 8"></polyline>
-                    <line x1="12" y1="3" x2="12" y2="15"></line>
-                  </svg>
+              <div class="file-toolbar" id="wsFileToolbar">
+                <div class="dropzone" id="wsDropzone" tabindex="0" role="button" aria-label="选择文件">
+                  <input type="file" id="wsFileInput" style="display: none;">
+                  <div class="dropzone-icon">
+                    <svg class="icon icon-lg" viewBox="0 0 24 24">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="17 8 12 3 7 8"></polyline>
+                      <line x1="12" y1="3" x2="12" y2="15"></line>
+                    </svg>
+                  </div>
+                  <p class="dropzone-text" id="wsDropzoneText">点击选择或拖拽文件到此处</p>
+                  <p class="dropzone-hint" id="wsDropzoneHint"></p>
                 </div>
-                <p class="dropzone-text" id="wsDropzoneText">点击选择或拖拽文件到此处</p>
-                <p class="dropzone-hint" id="wsDropzoneHint"></p>
+                <div class="file-summary" id="wsFileSummary" hidden></div>
               </div>
-              <div class="file-summary" id="wsFileSummary" hidden></div>
+              <div class="file-keyword-upload">
+                <label class="file-keyword-label" for="wsKeywordInput">按关键词上传</label>
+                <input type="text" class="file-keyword-input" id="wsKeywordInput" placeholder="输入文件名关键词，如：发票" autocomplete="off" spellcheck="false">
+                <label class="file-keyword-check" title="勾选后一并加入子文件夹中文件名包含关键词的文件">
+                  <input type="checkbox" id="wsRecurseSub">
+                  <span>递归子文件夹</span>
+                </label>
+                <button type="button" class="file-folder-btn" id="wsFolderBtn" title="选择文件夹，只加入该文件夹中文件名包含关键词的文件，可选是否递归子文件夹">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+                  选择文件夹
+                </button>
+                <input type="file" id="wsFolderInput" webkitdirectory multiple hidden>
+              </div>
               <div class="file-list" id="wsFileList"></div>
             </div>
             <div class="ws-col-options">
@@ -20898,7 +21276,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return { text: ctx.get('customOrder') || '', mode, source: null, warning: '' };
   }
   /* ============================================================
-     5. 工具注册表（79 项办公常用功能）
+     5. 工具注册表（80 项办公常用功能）
      ============================================================ */
   const TOOLS = [
     /* ---------- PDF 处理 ---------- */
@@ -20918,6 +21296,50 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
         }
         const bytes = await out.save();
         return [{ name: 'PDF合并结果.pdf', blob: bytesToBlob(bytes, 'application/pdf') }];
+      }
+    },
+    {
+      id: 'pdf-img-merge', name: 'PDF、图片合并', cat: 'pdf', icon: 'img2pdf', minFiles: 2, accept: '.pdf,' + IMAGE_ACCEPT,
+      acceptHint: 'PDF、JPG / PNG / APNG / WebP / GIF / BMP / TIFF / SVG 等图片',
+      desc: '将多个 PDF 与图片按顺序合并为一个 PDF，支持两种格式混合选择并拖拽排序。',
+      keywords: 'PDF合并 图片合并 图片转PDF 混合合并 merge img jpg png 合成 拼接',
+      options: [
+        { key: 'size', type: 'select', label: '图片页面尺寸', def: 'a4', choices: [['a4', 'A4（自动横竖，图片自适应居中）'], ['fit', '与图片同尺寸']] },
+        { key: 'margin', type: 'number', label: '图片页边距 (pt)', def: 24, min: 0, max: 150 },
+      ],
+      async run(ctx) {
+        const out = await PDFLib.PDFDocument.create();
+        const useA4 = ctx.get('size') !== 'fit';
+        const margin = Math.max(0, parseFloat(ctx.get('margin')) || 0);
+        const A4 = [595.28, 841.89];
+        let metadataCopied = false;
+        for (let i = 0; i < ctx.files.length; i++) {
+          ctx.progress(i, ctx.files.length, `正在合并第 ${i + 1}/${ctx.files.length} 个文件…`);
+          const file = ctx.files[i];
+          const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+          if (isPdf) {
+            const src = await loadPdfDoc(file);
+            if (!metadataCopied) {
+              copyDocumentMetadata(out, src);
+              metadataCopied = true;
+            }
+            const pages = await out.copyPages(src, src.getPageIndices());
+            pages.forEach(p => out.addPage(p));
+          } else {
+            const img = await embedImageFile(out, file);
+            const iw = img.width, ih = img.height;
+            // 横图配横向页、竖图（含正方形）配纵向页，避免图片被大量留白挤小。
+            const landscape = useA4 && iw > ih;
+            const pw = useA4 ? (landscape ? A4[1] : A4[0]) : iw + margin * 2;
+            const ph = useA4 ? (landscape ? A4[0] : A4[1]) : ih + margin * 2;
+            const page = out.addPage([pw, ph]);
+            const availW = pw - margin * 2, availH = ph - margin * 2;
+            const s = Math.min(availW / iw, availH / ih);
+            const w = iw * s, h = ih * s;
+            page.drawImage(img, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
+          }
+        }
+        return [{ name: 'PDF图片合并结果.pdf', blob: bytesToBlob(await out.save(), 'application/pdf') }];
       }
     },
     {
@@ -24504,7 +24926,7 @@ ${rows}</body></html>`;
      ============================================================ */
   const TOOL_ORDER = [
     // 1. 合并拆分与页面管理
-    'pdf-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder',
+    'pdf-merge', 'pdf-img-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder',
     'pdf-rotate', 'pdf-crop', 'pdf-page-size', 'pdf-spread',
     'pdf-nup', 'pdf-booklet', 'pdf-longpage', 'pdf-overlay',
     'pdf-autorotate', 'pdf-blank',
@@ -24545,7 +24967,7 @@ ${rows}</body></html>`;
   const TOOL_CLUSTERS = [
     {
       title: '合并与页面管理',
-      ids: ['pdf-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder', 'pdf-rotate', 'pdf-crop',
+      ids: ['pdf-merge', 'pdf-img-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder', 'pdf-rotate', 'pdf-crop',
         'pdf-page-size', 'pdf-spread', 'pdf-nup', 'pdf-booklet', 'pdf-longpage', 'pdf-overlay',
         'pdf-autorotate', 'pdf-blank'],
     },
@@ -24589,6 +25011,7 @@ ${rows}</body></html>`;
      TOOLS[].desc（title / aria-label / 工作区头部 / 搜索索引）。
      与 options[].hint 无关，集中在此便于审阅，值控制在窄屏一行内。 */
   const TOOL_HINTS = {
+    'pdf-img-merge': 'PDF 与图片混合排序',
     'pdf-longpage': '输出仍是一页 PDF',
     'pdf-longimg': '输出一张长图片',
     'pdf-meta': '查看或修改标题、作者',
@@ -24639,6 +25062,7 @@ ${rows}</body></html>`;
     cat: 'all',
     keyword: '',
     fileView: loadFileViewMode(),
+    fileSort: 'upload',  // 上传顺序（可拖拽）；其余值见 FILE_SORT_KEYS
     options: {},          // 当前表单值镜像，避免只能从 DOM 反查状态
     optionSchema: [],     // 当前工具的表单定义（schema 驱动）
     controller: null,     // 正在运行任务的 AbortController
@@ -24662,12 +25086,17 @@ ${rows}</body></html>`;
   const wsDesc = $('wsDesc');
   const wsDropzone = $('wsDropzone');
   const wsFileInput = $('wsFileInput');
+  const wsKeywordInput = $('wsKeywordInput');
+  const wsRecurseSub = $('wsRecurseSub');
+  const wsFolderBtn = $('wsFolderBtn');
+  const wsFolderInput = $('wsFolderInput');
   const wsDropzoneText = $('wsDropzoneText');
   const wsDropzoneHint = $('wsDropzoneHint');
   const wsFileSummary = $('wsFileSummary');
   const wsFileList = $('wsFileList');
   const fileViewListBtn = $('fileViewListBtn');
   const fileViewGridBtn = $('fileViewGridBtn');
+  const wsSortSelect = $('wsSortSelect');
   const wsCols = $('wsCols');
   const wsOptions = $('wsOptions');
   const wsRunBtn = $('wsRunBtn');
@@ -25364,6 +25793,7 @@ ${rows}</body></html>`;
     if (!sameTool) {
       state.files.forEach(f => releasePreview(f));
       state.files = [];
+      state.fileSort = 'upload';
     }
     clearResults();
     homeView.hidden = true;
@@ -25380,10 +25810,10 @@ ${rows}</body></html>`;
     const maxFiles = tool.single ? 1 : (Number(tool.maxFiles) || Infinity);
     wsFileInput.multiple = maxFiles > 1;
     wsFileInput.setAttribute('accept', tool.accept || '*');
-    const acceptHint = String(tool.accept || '').indexOf('image/*') === 0
+    const acceptHint = tool.acceptHint || (String(tool.accept || '').indexOf('image/*') === 0
       ? IMAGE_FORMAT_LABEL + ' 等常见图片格式'
-      : (tool.accept || '任意文件');
-    wsDropzoneHint.textContent = `支持：${acceptHint}${tool.minFiles > 1 ? ` · 至少 ${tool.minFiles} 个文件，可调整顺序` : ''}${Number.isFinite(maxFiles) && maxFiles > 1 ? ` · 最多 ${maxFiles} 个文件` : ''}`;
+      : (tool.accept || '任意文件'));
+    wsDropzoneHint.textContent = `支持：${acceptHint}${tool.minFiles > 1 ? ` · 至少 ${tool.minFiles} 个文件，可拖拽调整顺序` : ''}${Number.isFinite(maxFiles) && maxFiles > 1 ? ` · 最多 ${maxFiles} 个文件` : ''}`;
 
     renderFileList();
     renderOptions(tool.options || []);
@@ -25544,7 +25974,7 @@ ${rows}</body></html>`;
   function syncTaskLock() {
     const busy = state.busy;
     document.body.classList.toggle('is-task-busy', busy);
-    [wsBackBtn, wsFileInput, toolSearch, fileViewListBtn, fileViewGridBtn, searchClearBtn].forEach(node => {
+    [wsBackBtn, wsFileInput, wsKeywordInput, wsRecurseSub, wsFolderBtn, wsFolderInput, wsSortSelect, toolSearch, fileViewListBtn, fileViewGridBtn, searchClearBtn].forEach(node => {
       if (node) node.disabled = busy;
     });
     if (wsDropzone) {
@@ -25625,15 +26055,17 @@ ${rows}</body></html>`;
     const isGrid = state.fileView === 'grid';
     wsFileList.classList.toggle('is-grid', isGrid);
     wsCols.classList.toggle('is-empty', state.files.length === 0);
-    // 网格卡片按从左到右排列，排序按钮改用「前移/后移」语义与左右箭头
-    const upLabel = isGrid ? '前移' : '上移';
-    const downLabel = isGrid ? '后移' : '下移';
-    const last = state.files.length - 1;
+    const canDrag = !state.busy && state.files.length > 1 && state.fileSort === 'upload';
+    if (wsSortSelect) wsSortSelect.value = state.fileSort;
     state.files.forEach((f, idx) => {
       const item = document.createElement('div');
-      item.className = 'file-item';
+      item.className = 'file-item' + (canDrag ? ' has-grip' : '');
       item.dataset.index = String(idx);
       item.setAttribute('aria-label', `第 ${idx + 1} 个文件：${f.name}`);
+      if (canDrag) {
+        item.insertAdjacentHTML('beforeend', '<span class="file-grip" aria-hidden="true" title="拖动调整顺序"><svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="7" x2="16" y2="7"></line><line x1="8" y1="12" x2="16" y2="12"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg></span>');
+      }
+      item.insertAdjacentHTML('beforeend', `<span class="file-index" aria-hidden="true">${idx + 1}</span>`);
       const entry = getPreview(f, f.name);
       const thumb = document.createElement('button');
       thumb.type = 'button';
@@ -25644,12 +26076,10 @@ ${rows}</body></html>`;
       item.appendChild(thumb);
       item.insertAdjacentHTML('beforeend', `
         <div class="file-info">
-          <span class="file-name" title="${escapeHtml(f.name)}">${idx + 1}. ${escapeHtml(f.name)}</span>
-          <span class="file-meta"><span class="file-size">${formatBytes(f.size)}</span><span class="file-pages" hidden></span></span>
+          <span class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
         </div>
+        <div class="file-meta"><span class="file-size">${formatBytes(f.size)}</span><span class="file-pages" hidden></span></div>
         <div class="file-actions">
-          <button type="button" class="file-btn" data-act="up" title="${upLabel}" aria-label="${upLabel}第 ${idx + 1} 个文件" ${idx === 0 || state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><polyline points="18 15 12 9 6 15"></polyline></svg><span class="file-btn-label">${upLabel}</span></button>
-          <button type="button" class="file-btn" data-act="down" title="${downLabel}" aria-label="${downLabel}第 ${idx + 1} 个文件" ${idx === last || state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><polyline points="6 9 12 15 18 9"></polyline></svg><span class="file-btn-label">${downLabel}</span></button>
           <button type="button" class="file-btn" data-act="rm" title="移除" aria-label="移除第 ${idx + 1} 个文件" ${state.busy ? 'disabled' : ''}><svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg><span class="file-btn-label">移除</span></button>
         </div>`);
       updateFilePreviewMeta(item, entry);
@@ -25670,15 +26100,14 @@ ${rows}</body></html>`;
           else if (kind !== 'other') openPreview(f, f.name);
           return;
         }
-        // 输入集合变化后旧结果已失效，必须与「添加文件 / 全部移除」一样清空，
-        // 否则仍能下载或打包与当前输入不符的产物。
-        let changed = false;
-        if (a === 'rm') { releasePreview(f); state.files.splice(idx, 1); changed = true; }
-        else if (a === 'up' && idx > 0) { [state.files[idx - 1], state.files[idx]] = [state.files[idx], state.files[idx - 1]]; changed = true; }
-        else if (a === 'down' && idx < state.files.length - 1) { [state.files[idx + 1], state.files[idx]] = [state.files[idx], state.files[idx + 1]]; changed = true; }
-        renderFileList();
-        if (changed) clearResults();
+        if (a === 'rm') {
+          releasePreview(f);
+          state.files.splice(idx, 1);
+          renderFileList();
+          clearResults();
+        }
       });
+      if (canDrag) enableFileDrag(item);
       wsFileList.appendChild(item);
     });
     wsFileList.scrollTop = keepScrollTop;
@@ -25694,6 +26123,152 @@ ${rows}</body></html>`;
         || wsFileList.querySelector(`.file-item[data-index="${targetIndex}"] [data-act="preview"]`);
       if (target && !target.disabled) focusView(target);
     }
+  }
+
+  /* 文件列表拖动排序：Pointer Events 同时覆盖鼠标与触摸，
+     拖动中的卡片浮起跟随指针、占位块标示落点，松开后把新顺序写回 state.files。 */
+  const fileSortPlaceholder = document.createElement('div');
+  fileSortPlaceholder.className = 'file-placeholder';
+
+  function fileSortDropTarget(x, y, dragged) {
+    const stack = document.elementsFromPoint
+      ? document.elementsFromPoint(x, y)
+      : [document.elementFromPoint(x, y)];
+    for (const node of stack) {
+      if (!node || !node.closest) continue;
+      const item = node.closest('.file-item');
+      if (item && item !== dragged && wsFileList.contains(item)) return item;
+    }
+    return null;
+  }
+
+  function beginFileDrag(item, event) {
+    const rect = item.getBoundingClientRect();
+    fileSortPlaceholder.style.width = rect.width + 'px';
+    fileSortPlaceholder.style.height = rect.height + 'px';
+    wsFileList.insertBefore(fileSortPlaceholder, item);
+    item.classList.add('dragging');
+    item.style.width = rect.width + 'px';
+    item.style.height = rect.height + 'px';
+    item.style.left = rect.left + 'px';
+    item.style.top = rect.top + 'px';
+    document.body.classList.add('file-dragging');
+    return { left: event.clientX - rect.left, top: event.clientY - rect.top };
+  }
+
+  function moveFileDrag(item, offset, event) {
+    item.style.left = (event.clientX - offset.left) + 'px';
+    item.style.top = (event.clientY - offset.top) + 'px';
+    // 拖到列表上下边缘时自动滚动，长列表里也能把文件拖到更远处。
+    const listRect = wsFileList.getBoundingClientRect();
+    if (wsFileList.scrollHeight > wsFileList.clientHeight
+      && event.clientX >= listRect.left && event.clientX <= listRect.right) {
+      if (event.clientY < listRect.top + 28) wsFileList.scrollTop -= 12;
+      else if (event.clientY > listRect.bottom - 28) wsFileList.scrollTop += 12;
+    }
+    const target = fileSortDropTarget(event.clientX, event.clientY, item);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const isGrid = wsFileList.classList.contains('is-grid');
+    const before = isGrid
+      ? event.clientX < rect.left + rect.width / 2
+      : event.clientY < rect.top + rect.height / 2;
+    if (before) wsFileList.insertBefore(fileSortPlaceholder, target);
+    else wsFileList.insertBefore(fileSortPlaceholder, target.nextSibling);
+  }
+
+  function finishFileDrag(item, commit) {
+    document.body.classList.remove('file-dragging');
+    item.classList.remove('dragging');
+    item.removeAttribute('style');
+    if (commit && fileSortPlaceholder.parentNode) {
+      fileSortPlaceholder.parentNode.insertBefore(item, fileSortPlaceholder);
+    }
+    fileSortPlaceholder.remove();
+    if (commit) {
+      const order = Array.from(wsFileList.querySelectorAll('.file-item')).map(el => Number(el.dataset.index));
+      const next = order.map(i => state.files[i]);
+      const changed = next.length === state.files.length && next.some((f, i) => f !== state.files[i]);
+      if (changed) {
+        // 输入顺序变化后旧结果已失效，必须清空，避免下载到与当前顺序不符的产物。
+        state.files = next;
+        clearResults();
+      }
+    }
+    renderFileList();
+  }
+
+  function enableFileDrag(item) {
+    item.addEventListener('pointerdown', event => {
+      if (state.busy || state.files.length < 2 || state.fileSort !== 'upload') return;
+      if (event.button !== 0 || !event.isPrimary) return;
+      if (event.target.closest('button')) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let offset = null;
+      let moved = false;
+      const onMove = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        if (!moved) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+          moved = true;
+          try { item.setPointerCapture(ev.pointerId); } catch (e) { /* 合成事件下无活动指针 */ }
+          offset = beginFileDrag(item, ev);
+        }
+        ev.preventDefault();
+        moveFileDrag(item, offset, ev);
+      };
+      const onEnd = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onEnd);
+        document.removeEventListener('pointercancel', onEnd);
+        if (moved) finishFileDrag(item, ev.type === 'pointerup');
+      };
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onEnd);
+      document.addEventListener('pointercancel', onEnd);
+    });
+  }
+
+  /* 自定义排序：默认保持上传顺序；选择文件名/大小后立即排序，
+     之后新加入的文件也按当前规则自动排序，此时暂停手动拖拽。 */
+  const FILE_SORT_KEYS = {
+    'name-asc': (a, b) => compareFileNames(a, b),
+    'name-desc': (a, b) => compareFileNames(b, a),
+    'size-asc': (a, b) => (a.size || 0) - (b.size || 0),
+    'size-desc': (a, b) => (b.size || 0) - (a.size || 0),
+  };
+
+  function compareFileNames(a, b) {
+    const an = String((a && a.name) || '');
+    const bn = String((b && b.name) || '');
+    return an.localeCompare(bn, 'zh-Hans-CN', { numeric: true, sensitivity: 'base' })
+      || an.localeCompare(bn, 'zh-Hans-CN', { numeric: true });
+  }
+
+  function applyFileSort() {
+    const cmp = state.fileSort === 'upload' ? null : FILE_SORT_KEYS[state.fileSort];
+    if (!cmp || state.files.length < 2) return false;
+    const before = state.files.slice();
+    const next = before.slice().sort(cmp);
+    const changed = next.some((f, i) => f !== before[i]);
+    if (changed) state.files = next;
+    return changed;
+  }
+
+  if (wsSortSelect) {
+    wsSortSelect.addEventListener('change', () => {
+      if (state.busy) {
+        wsSortSelect.value = state.fileSort;
+        return;
+      }
+      const val = wsSortSelect.value;
+      state.fileSort = val === 'upload' || FILE_SORT_KEYS[val] ? val : 'upload';
+      const changed = applyFileSort();
+      if (changed) clearResults();
+      renderFileList();
+    });
   }
 
   // 两种文件预览显示方式：紧凑列表 / 放大缩略图（记忆用户选择）
@@ -25991,6 +26566,7 @@ ${rows}</body></html>`;
       added = accepted.length;
     }
     if (added) {
+      applyFileSort();
       renderFileList();
       clearResults();
     }
@@ -26034,6 +26610,63 @@ ${rows}</body></html>`;
   wsFileInput.addEventListener('change', e => {
     if (e.target.files && e.target.files.length) addFiles(e.target.files);
     e.target.value = '';
+  });
+
+  /* 目录选择（webkitdirectory）会递归返回子文件夹中的文件，
+     这里只保留所选文件夹顶层的文件：相对路径应为「所选文件夹/文件名」两段。 */
+  function isTopLevelOfSelectedFolder(file) {
+    const rel = String((file && file.webkitRelativePath) || '').replace(/\\/g, '/');
+    if (!rel) return true; // 非目录来源（无相对路径）不受层级限制
+    return rel.split('/').filter(Boolean).length === 2;
+  }
+
+  /* 按文件名关键词筛选所选文件夹中的文件（大小写不敏感，仅匹配文件名本身）；
+     未勾选「递归子文件夹」时只保留所选文件夹顶层的文件。 */
+  function filesMatchingKeyword(fileList, keyword, recursive) {
+    const needle = String(keyword || '').trim().toLowerCase();
+    if (!needle) return [];
+    return Array.from(fileList || []).filter(f =>
+      f && f.name && f.name.toLowerCase().includes(needle) &&
+      (recursive || isTopLevelOfSelectedFolder(f))
+    );
+  }
+
+  function openFolderPickerByKeyword() {
+    if (state.busy) {
+      showToast('任务处理中，不能修改文件列表。', 'warn');
+      return;
+    }
+    const keyword = wsKeywordInput.value.trim();
+    if (!keyword) {
+      showToast('请先输入文件名关键词。', 'warn');
+      wsKeywordInput.focus();
+      return;
+    }
+    if (!canOpenFilePicker()) return;
+    wsFolderInput.click();
+  }
+
+  wsFolderBtn.addEventListener('click', openFolderPickerByKeyword);
+  wsKeywordInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      openFolderPickerByKeyword();
+    }
+  });
+  wsFolderInput.addEventListener('change', e => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!picked.length) {
+      showToast('所选文件夹中没有可上传的文件。', 'warn');
+      return;
+    }
+    const keyword = wsKeywordInput.value.trim();
+    const matched = filesMatchingKeyword(picked, keyword, !!(wsRecurseSub && wsRecurseSub.checked));
+    if (!matched.length) {
+      showToast(`所选文件夹中没有文件名包含「${keyword}」的文件。`, 'warn');
+      return;
+    }
+    addFiles(matched);
   });
 
   /* ============================================================

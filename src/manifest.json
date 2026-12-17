@@ -11,6 +11,7 @@
   "05b-bill-core.js",
   "06a-tools-head.js",
   "tools/pdf-merge.js",
+  "tools/pdf-img-merge.js",
   "tools/pdf-split.js",
   "tools/pdf-pages.js",
   "tools/pdf-rotate.js",

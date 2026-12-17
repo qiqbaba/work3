@@ -7,7 +7,7 @@
      ============================================================ */
   const TOOL_ORDER = [
     // 1. 合并拆分与页面管理
-    'pdf-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder',
+    'pdf-merge', 'pdf-img-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder',
     'pdf-rotate', 'pdf-crop', 'pdf-page-size', 'pdf-spread',
     'pdf-nup', 'pdf-booklet', 'pdf-longpage', 'pdf-overlay',
     'pdf-autorotate', 'pdf-blank',
@@ -48,7 +48,7 @@
   const TOOL_CLUSTERS = [
     {
       title: '合并与页面管理',
-      ids: ['pdf-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder', 'pdf-rotate', 'pdf-crop',
+      ids: ['pdf-merge', 'pdf-img-merge', 'pdf-split', 'pdf-pages', 'pdf-reorder', 'pdf-rotate', 'pdf-crop',
         'pdf-page-size', 'pdf-spread', 'pdf-nup', 'pdf-booklet', 'pdf-longpage', 'pdf-overlay',
         'pdf-autorotate', 'pdf-blank'],
     },
@@ -92,6 +92,7 @@
      TOOLS[].desc（title / aria-label / 工作区头部 / 搜索索引）。
      与 options[].hint 无关，集中在此便于审阅，值控制在窄屏一行内。 */
   const TOOL_HINTS = {
+    'pdf-img-merge': 'PDF 与图片混合排序',
     'pdf-longpage': '输出仍是一页 PDF',
     'pdf-longimg': '输出一张长图片',
     'pdf-meta': '查看或修改标题、作者',

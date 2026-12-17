@@ -46,6 +46,7 @@
       added = accepted.length;
     }
     if (added) {
+      applyFileSort();
       renderFileList();
       clearResults();
     }
@@ -89,5 +90,62 @@
   wsFileInput.addEventListener('change', e => {
     if (e.target.files && e.target.files.length) addFiles(e.target.files);
     e.target.value = '';
+  });
+
+  /* 目录选择（webkitdirectory）会递归返回子文件夹中的文件，
+     这里只保留所选文件夹顶层的文件：相对路径应为「所选文件夹/文件名」两段。 */
+  function isTopLevelOfSelectedFolder(file) {
+    const rel = String((file && file.webkitRelativePath) || '').replace(/\\/g, '/');
+    if (!rel) return true; // 非目录来源（无相对路径）不受层级限制
+    return rel.split('/').filter(Boolean).length === 2;
+  }
+
+  /* 按文件名关键词筛选所选文件夹中的文件（大小写不敏感，仅匹配文件名本身）；
+     未勾选「递归子文件夹」时只保留所选文件夹顶层的文件。 */
+  function filesMatchingKeyword(fileList, keyword, recursive) {
+    const needle = String(keyword || '').trim().toLowerCase();
+    if (!needle) return [];
+    return Array.from(fileList || []).filter(f =>
+      f && f.name && f.name.toLowerCase().includes(needle) &&
+      (recursive || isTopLevelOfSelectedFolder(f))
+    );
+  }
+
+  function openFolderPickerByKeyword() {
+    if (state.busy) {
+      showToast('任务处理中，不能修改文件列表。', 'warn');
+      return;
+    }
+    const keyword = wsKeywordInput.value.trim();
+    if (!keyword) {
+      showToast('请先输入文件名关键词。', 'warn');
+      wsKeywordInput.focus();
+      return;
+    }
+    if (!canOpenFilePicker()) return;
+    wsFolderInput.click();
+  }
+
+  wsFolderBtn.addEventListener('click', openFolderPickerByKeyword);
+  wsKeywordInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      openFolderPickerByKeyword();
+    }
+  });
+  wsFolderInput.addEventListener('change', e => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!picked.length) {
+      showToast('所选文件夹中没有可上传的文件。', 'warn');
+      return;
+    }
+    const keyword = wsKeywordInput.value.trim();
+    const matched = filesMatchingKeyword(picked, keyword, !!(wsRecurseSub && wsRecurseSub.checked));
+    if (!matched.length) {
+      showToast(`所选文件夹中没有文件名包含「${keyword}」的文件。`, 'warn');
+      return;
+    }
+    addFiles(matched);
   });
 

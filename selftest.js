@@ -221,6 +221,31 @@
     const info = await pdfInfo(r[0].blob);
     eq(info.pages, 3, '合并后页数');
   });
+  t('pdf-img-merge 混合 PDF 与图片按顺序合并', async () => {
+    const pdfA = await makePdfFile('mixA.pdf', ['MIX-P1', 'MIX-P2']);
+    const img = await makeImageFile('image/png', 300, 200, 'mix.png');
+    const pdfB = await makePdfFile('mixB.pdf', ['MIX-P3']);
+    const r = await runTool('pdf-img-merge', [pdfA, img, pdfB], { size: 'a4', margin: 24 });
+    eq(r.length, 1, '输出文件数');
+    const info = await pdfInfo(r[0].blob);
+    eq(info.pages, 4, '合并后页数');
+    arrEq(info.sizes[0], [400, 600], 'PDF 页尺寸保留');
+    arrEq(info.sizes[2], [842, 595], '横图用横向 A4');
+    arrEq(info.sizes[3], [400, 600], '后续 PDF 页保留');
+    const txts = await pageTexts(r[0].blob);
+    assert(txts[0].includes('MIX-P1') && txts[1].includes('MIX-P2'), '原 PDF 文本保留');
+    assert(txts[3].includes('MIX-P3'), '图片后的 PDF 顺序正确');
+  });
+  t('pdf-img-merge 图片按原尺寸排版', async () => {
+    const img = await makeImageFile('image/jpeg', 400, 300, 'fit.jpg');
+    const pdf = await makePdfFile('fit.pdf', ['FIT-PDF']);
+    const r = await runTool('pdf-img-merge', [img, pdf], { size: 'fit', margin: 10 });
+    const info = await pdfInfo(r[0].blob);
+    eq(info.pages, 2, '页数');
+    arrEq(info.sizes[0], [420, 320], '图片按原尺寸加边距');
+    const txts = await pageTexts(r[0].blob);
+    assert(txts[1].includes('FIT-PDF'), 'PDF 内容保留');
+  });
   t('pdf-split 每页拆分', async () => {
     const f = await makePdfFile('s.pdf', ['P1', 'P2', 'P3']);
     const r = await runTool('pdf-split', [f], { mode: 'each' });
@@ -858,12 +883,119 @@
     dropFiles([i1, i2]);
     eq(T.state.files.length, 2, '拖入文件数');
     eq(el('wsFileList').querySelectorAll('.file-item').length, 2, '列表行数');
-    el('wsFileList').querySelectorAll('[data-act="up"]')[1].click();
-    eq(T.state.files[0].name, 'ui2.png', '上移后顺序');
+    eq(el('wsFileList').querySelectorAll('[data-act="up"],[data-act="down"]').length, 0, '不应再有上下移动按钮');
+    eq(T.state.files[0].name, 'ui1.png', '默认按添加顺序');
+    const items = () => Array.from(el('wsFileList').querySelectorAll('.file-item'));
+    // 模拟把第 2 个文件拖到第 1 个之前
+    items()[0].scrollIntoView({ block: 'center' });
+    const src = items()[1];
+    const dst = items()[0];
+    const srcRect = src.getBoundingClientRect();
+    const dstRect = dst.getBoundingClientRect();
+    const sx = srcRect.left + srcRect.width / 2;
+    const sy = srcRect.top + srcRect.height / 2;
+    const tx = dstRect.left + dstRect.width / 2;
+    const ty = dstRect.top + 4;
+    const pe = (type, x, y) => new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 1, isPrimary: true,
+      button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y,
+    });
+    src.querySelector('.file-info').dispatchEvent(pe('pointerdown', sx, sy));
+    document.dispatchEvent(pe('pointermove', sx, sy - 20));
+    document.dispatchEvent(pe('pointermove', tx, ty));
+    document.dispatchEvent(pe('pointerup', tx, ty));
+    eq(T.state.files.length, 2, '拖拽后数量不变');
+    eq(T.state.files[0].name, 'ui2.png', '拖拽后顺序');
+    eq(items().length, 2, '拖拽后列表行数');
     el('wsFileList').querySelectorAll('[data-act="rm"]')[0].click();
     eq(T.state.files.length, 1, '删除后数量');
     dropFiles([i1]);
     eq(T.state.files.length, 2, '再次拖入');
+  });
+  t('UI: 按关键词选择文件夹上传', async () => {
+    openToolByName('合并', 'PDF 合并');
+    const kw = el('wsKeywordInput');
+    const folderInput = el('wsFolderInput');
+    const recurse = el('wsRecurseSub');
+    assert(recurse, '应提供递归子文件夹勾选项');
+    eq(recurse.checked, false, '递归子文件夹默认不勾选');
+    const folderFiles = names => {
+      const dt = new DataTransfer();
+      names.forEach(([name, type]) => dt.items.add(new File(['x'], name, { type: type || 'application/pdf' })));
+      Object.defineProperty(folderInput, 'files', { value: dt.files, configurable: true });
+    };
+    const toasts = () => Array.from(document.querySelectorAll('#toastStack .toast')).map(n => n.textContent).join('\n');
+    // 空关键词：只提示，不打开目录选择
+    kw.value = '   ';
+    el('wsFolderBtn').click();
+    assert(toasts().includes('请先输入文件名关键词'), '空关键词应提示');
+    // 只加入文件名包含关键词的顶层文件，子文件夹中的文件不加入
+    kw.value = '发票';
+    const rootFile = new File(['x'], '2026 发票.pdf', { type: 'application/pdf' });
+    Object.defineProperty(rootFile, 'webkitRelativePath', { value: '资料/2026 发票.pdf' });
+    const nestedFile = new File(['x'], '2024 发票.pdf', { type: 'application/pdf' });
+    Object.defineProperty(nestedFile, 'webkitRelativePath', { value: '资料/旧/2024 发票.pdf' });
+    folderFiles([['2026 发票.pdf'], ['2026 合同.pdf'], ['2025 发票.pdf']]);
+    folderInput.dispatchEvent(new Event('change', { bubbles: true }));
+    eq(T.state.files.length, 2, '只加入文件名包含关键词的文件');
+    arrEq(T.state.files.map(f => f.name), ['2026 发票.pdf', '2025 发票.pdf'], '关键词匹配结果');
+    el('wsFileSummary').querySelector('.file-summary-clear').click();
+    eq(T.state.files.length, 0, '全部移除');
+    Object.defineProperty(folderInput, 'files', { value: [rootFile, nestedFile], configurable: true });
+    folderInput.dispatchEvent(new Event('change', { bubbles: true }));
+    eq(T.state.files.length, 1, '子文件夹中的文件不应加入');
+    arrEq(T.state.files.map(f => f.name), ['2026 发票.pdf'], '仅保留所选文件夹顶层的匹配文件');
+    // 勾选递归子文件夹后，子孙文件夹中的匹配文件一并加入
+    el('wsFileSummary').querySelector('.file-summary-clear').click();
+    eq(T.state.files.length, 0, '全部移除');
+    recurse.checked = true;
+    recurse.dispatchEvent(new Event('change', { bubbles: true }));
+    folderInput.dispatchEvent(new Event('change', { bubbles: true }));
+    eq(T.state.files.length, 2, '勾选后应包含子文件夹中的匹配文件');
+    arrEq(T.state.files.map(f => f.name), ['2026 发票.pdf', '2024 发票.pdf'], '递归匹配结果');
+    recurse.checked = false;
+    recurse.dispatchEvent(new Event('change', { bubbles: true }));
+    // 关键词无匹配：不加入并提示
+    el('wsFileSummary').querySelector('.file-summary-clear').click();
+    eq(T.state.files.length, 0, '全部移除');
+    kw.value = '不存在';
+    folderFiles([['2026 合同.pdf']]);
+    folderInput.dispatchEvent(new Event('change', { bubbles: true }));
+    eq(T.state.files.length, 0, '无匹配时不加入');
+    assert(toasts().includes('没有文件名包含'), '无匹配应提示: ' + toasts());
+  });
+  t('UI: 文件列表自定义排序（文件名/大小）', async () => {
+    openToolByName('合并', 'PDF 合并');
+    const mkPdf = (name, size) => new File([new Uint8Array(size)], name, { type: 'application/pdf' });
+    const sel = el('wsSortSelect');
+    dropFiles([mkPdf('发票2.pdf', 300), mkPdf('合同10.pdf', 100), mkPdf('发票1.pdf', 200)]);
+    eq(T.state.files.length, 3, '拖入文件数');
+    arrEq(T.state.files.map(f => f.name), ['发票2.pdf', '合同10.pdf', '发票1.pdf'], '默认保持上传顺序');
+    eq(el('wsFileList').querySelectorAll('.file-grip').length, 3, '默认顺序可拖拽');
+    // 文件名升序（自然排序：数字按数值，中文按拼音）
+    sel.value = 'name-asc';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    arrEq(T.state.files.map(f => f.name), ['发票1.pdf', '发票2.pdf', '合同10.pdf'], '文件名升序');
+    eq(el('wsFileList').querySelectorAll('.file-grip').length, 0, '排序模式下不显示拖拽手柄');
+    // 排序模式下新增文件也自动归位
+    dropFiles([mkPdf('发票0.pdf', 50)]);
+    arrEq(T.state.files.map(f => f.name), ['发票0.pdf', '发票1.pdf', '发票2.pdf', '合同10.pdf'], '新增文件自动排序');
+    // 大小降序 / 升序
+    sel.value = 'size-desc';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    arrEq(T.state.files.map(f => f.name), ['发票2.pdf', '发票1.pdf', '合同10.pdf', '发票0.pdf'], '大小降序');
+    sel.value = 'size-asc';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    arrEq(T.state.files.map(f => f.name), ['发票0.pdf', '合同10.pdf', '发票1.pdf', '发票2.pdf'], '大小升序');
+    // 文件名降序
+    sel.value = 'name-desc';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    arrEq(T.state.files.map(f => f.name), ['合同10.pdf', '发票2.pdf', '发票1.pdf', '发票0.pdf'], '文件名降序');
+    // 切回默认：保留当前顺序并恢复拖拽
+    sel.value = 'upload';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    eq(T.state.fileSort, 'upload', '切回默认顺序');
+    eq(el('wsFileList').querySelectorAll('.file-grip').length, 4, '恢复拖拽手柄');
   });
   t('UI: 无文件时主按钮禁用并给出提示', () => {
     openToolByName('提取文字', 'PDF 提取文字');
@@ -1309,6 +1441,7 @@
     const P = [fx.pdf3], I = [fx.png];
     const cfg = {
       'pdf-merge': { files: [fx.pdf1, fx.pdf2] },
+      'pdf-img-merge': { files: [fx.pdf1, fx.png], opts: { size: 'a4', margin: 24 } },
       'pdf-split': { files: P },
       'pdf-pages': { files: P, opts: { mode: 'extract', range: '1-2' } },
       'pdf-rotate': { files: P },
